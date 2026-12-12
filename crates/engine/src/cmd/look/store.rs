@@ -45,3 +45,27 @@ pub(crate) fn read_json<T: DeserializeOwned>(path: &Path) -> std::result::Result
         Err(e) => Err(format!("{}: {e}", path.display())),
     }
 }
+
+/// `run.json`: what the last runs of a profile did to each photo.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Run {
+    pub profile_id: String,
+    /// Photo id (as text) → its entry.
+    pub photos: std::collections::BTreeMap<String, Entry>,
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Entry {
+    /// `done`, `pending` (unreadable: tried again next run) or `skipped`.
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub score: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasons: Option<Vec<lightcraft_look::score::Reason>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sequence: Option<usize>,
+}

@@ -21,13 +21,9 @@ pub(crate) struct Analysis {
     pub id: PhotoId,
     pub src: Arc<Rgb32f>,
     pub info: SourceInfo,
-    /// Default settings with automatic white balance and tone.
-    pub base: DevelopSettings,
     pub base_adaptive: Adaptive,
     pub fingerprint: Fingerprint,
     pub base_render: RenderStats,
-    /// Measures of the photo as shot (default settings).
-    pub as_shot_render: RenderStats,
     pub as_shot_mired: f64,
     pub auto_mired: f64,
 }
@@ -80,10 +76,8 @@ pub(crate) fn analyze(s: &mut Session, id: PhotoId) -> Result<Analysis, String> 
         fingerprint: fingerprint(&exif, &scene, auto_mired),
         base_adaptive: extract(&base),
         base_render: measure(&src, &info, &base),
-        as_shot_render: measure(&src, &info, &as_shot),
         as_shot_mired: mired(lightcraft_pipeline::auto::current_wb(&info, &as_shot).0),
         auto_mired,
-        base,
         src,
         info,
     })

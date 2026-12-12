@@ -4,6 +4,7 @@
 //! `docs/superpowers/specs/2026-12-12-rendu-adaptatif-design.md`.
 
 mod analyze;
+mod apply;
 mod store;
 
 use lightcraft_catalog::{Photo, PhotoId};
@@ -77,7 +78,17 @@ fn learn(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 pub fn specs() -> Vec<CommandSpec> {
-    vec![cmd!(
+    vec![
+        cmd!(
+            "look.apply",
+            "Apply Adaptive Look",
+            [],
+            None,
+            "{ids?, force?: bool (also develop photos edited by hand, and photos already done), reviewThreshold?: 0–100 (default 60), store?} → {processed, pending: [ids that cannot be read now, tried again next run], skipped: [{id, reason: reference|edited|done}], review: photos flagged `Adaptive Look|Review`} — develops each photo with its own settings towards the learnt look; one history step per 200 photos",
+            always,
+            apply::run
+        ),
+        cmd!(
         query "look.learn",
         "Learn Adaptive Look",
         [],
@@ -85,5 +96,6 @@ pub fn specs() -> Vec<CommandSpec> {
         "{refs: [photo ids, at least 3, developed by hand], master?: one of refs (whose style every photo gets; default the first), store?: folder (default <library>/adaptive-look)} → {profile, references, master, styleWarnings: [{id, fields}]} — learns how each reference differs from its automatic settings; changes no photo",
         always,
         learn
-    )]
+        ),
+    ]
 }

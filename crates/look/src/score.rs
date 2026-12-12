@@ -79,11 +79,26 @@ pub fn score(i: &ScoreInput) -> Score {
     Score { value, reasons }
 }
 
-/// The review keywords for a score: none below the threshold, else the review keyword and its band.
+/// The review keywords for a score: none below `REVIEW_THRESHOLD`, else the review keyword and its band.
 pub fn review_keywords(score: u8) -> Vec<String> {
-    if score < REVIEW_THRESHOLD {
+    review_keywords_at(score, REVIEW_THRESHOLD)
+}
+
+/// [`review_keywords`] with another threshold; a flagged score under 60 gets no band.
+pub fn review_keywords_at(score: u8, threshold: u8) -> Vec<String> {
+    if score < threshold {
         return Vec::new();
     }
-    let band = if score >= 80 { "80-100" } else { "60-79" };
-    vec![REVIEW_KEYWORD.to_string(), format!("{REVIEW_KEYWORD}|{band}")]
+    let mut out = vec![REVIEW_KEYWORD.to_string()];
+    if score >= 80 {
+        out.push(format!("{REVIEW_KEYWORD}|80-100"));
+    } else if score >= 60 {
+        out.push(format!("{REVIEW_KEYWORD}|60-79"));
+    }
+    out
+}
+
+/// Whether `keyword` is one the Adaptive Look writes (so a new run may take it off).
+pub fn is_review_keyword(keyword: &str) -> bool {
+    keyword == REVIEW_KEYWORD || keyword.starts_with(&format!("{REVIEW_KEYWORD}|"))
 }

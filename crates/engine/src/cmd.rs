@@ -29,6 +29,7 @@ pub(crate) mod lens_choice;
 pub mod lens_refresh;
 pub mod library;
 mod look;
+#[cfg(test)]
 pub(crate) use look::is_protected as look_is_protected;
 pub mod lut_profiles;
 pub mod manage;
