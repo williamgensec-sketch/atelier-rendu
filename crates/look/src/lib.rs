@@ -10,8 +10,10 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 pub mod adaptive;
+pub mod fingerprint;
 pub mod measure;
 pub mod params;
+pub mod profile;
 pub mod style;
 
 pub use adaptive::{Adaptive, apply, extract};
