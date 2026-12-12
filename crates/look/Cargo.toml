@@ -1,0 +1,16 @@
+[package]
+name = "lightcraft-look"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "LightCraft Adaptive Look: learns a look from reference edits and predicts per-photo settings (L2)"
+
+[lints]
+workspace = true
+
+[dependencies]
+lightcraft-develop = { workspace = true }
+lightcraft-raster = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }

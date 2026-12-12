@@ -5997,6 +5997,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "lightcraft-look"
+version = "0.22.0"
+dependencies = [
+ "chrono",
+ "lightcraft-develop",
+ "lightcraft-raster",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "lightcraft-mcp"
 version = "0.22.0"
 dependencies = [
