@@ -40,7 +40,7 @@ $CLI run --library "$LIB" look.apply 'ids=[1,2,3,4]'
 $CLI run --library "$LIB" look.status
 ```
 
-- Les photos **déjà retouchées à la main** ne sont jamais modifiées (`force=true` pour passer outre).
+- Les photos **déjà retouchées à la main** ne sont jamais modifiées (`force=true` pour passer outre), y compris celles dont les réglages viennent d’un fichier XMP, d’un historique effacé ou d’une copie virtuelle. Les copies virtuelles d’une référence sont ignorées.
 - Les photos **illisibles** (SSD débranché) sont « en attente » : relancez `look.apply`, seules elles
   et les nouvelles sont traitées.
 - Chaque paquet de 200 photos est **une étape d'historique « Adaptive Look »**, annulable.
