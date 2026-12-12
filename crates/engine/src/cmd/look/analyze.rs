@@ -40,9 +40,24 @@ pub(crate) fn measure(src: &Rgb32f, info: &SourceInfo, d: &DevelopSettings) -> R
 
 /// Analyses photo `id`; `Err` when its preview cannot be read (offline drive, missing file).
 pub(crate) fn analyze(s: &mut Session, id: PhotoId) -> Result<Analysis, String> {
+    analyze_many(s, &[id]).pop().map(|(_, r)| r).unwrap_or(Err("no such photo".into()))
+}
+
+/// Photos decoded together (in parallel); small, so a batch's previews stay few in memory.
+pub(crate) const BATCH: usize = 16;
+
+/// Previews of `ids` (at most [`BATCH`] at a time is the caller's job), decoded in parallel.
+pub(crate) fn previews(s: &mut Session, ids: &[PhotoId]) -> Vec<(PhotoId, Result<(Arc<Rgb32f>, SourceInfo), String>)> {
+    s.sources_now(ids, SourceLevel::Thumb)
+}
+
+/// [`analyze`] for several photos, their previews decoded in parallel.
+pub(crate) fn analyze_many(s: &mut Session, ids: &[PhotoId]) -> Vec<(PhotoId, Result<Analysis, String>)> {
+    previews(s, ids).into_iter().map(|(id, r)| (id, r.and_then(|(src, info)| analyze_loaded(s, id, src, info)))).collect()
+}
+
+fn analyze_loaded(s: &Session, id: PhotoId, src: Arc<Rgb32f>, info: SourceInfo) -> Result<Analysis, String> {
     let photo = s.catalog.photo(id).ok_or("no such photo")?.clone();
-    let src = s.source_now(id, SourceLevel::Thumb)?;
-    let info = s.source_info(id);
     let as_shot = normalized(DevelopSettings::default(), &info);
     let mut base = as_shot.clone();
     let (temp, tint) = lightcraft_pipeline::auto::auto_wb(&src, &info);
@@ -73,7 +88,7 @@ pub(crate) fn analyze(s: &mut Session, id: PhotoId) -> Result<Analysis, String> 
     let auto_mired = mired(temp);
     Ok(Analysis {
         id,
-        fingerprint: fingerprint(&exif, &scene, auto_mired),
+        fingerprint: Fingerprint { wb_kelvin: Some(!info.relative_wb), ..fingerprint(&exif, &scene, auto_mired) },
         base_adaptive: extract(&base),
         base_render: measure(&src, &info, &base),
         as_shot_mired: mired(lightcraft_pipeline::auto::current_wb(&info, &as_shot).0),

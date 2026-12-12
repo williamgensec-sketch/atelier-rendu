@@ -81,22 +81,25 @@ impl Profile {
         out
     }
 
-    /// The delta of the `k` closest references, weighted by 1 / (distance + EPS).
+    /// The delta of the `k` closest references, weighted by 1 / (distance + EPS). The white balance
+    /// comes from the `k` closest references whose white balance is on the photo's scale (Kelvin or
+    /// relative), and is left alone when there is none.
     pub fn predict(&self, f: &Fingerprint) -> Prediction {
         let me = self.standardize(f);
-        let mut near: Vec<(f64, &Reference)> = self.references.iter().map(|r| (distance(&me, &self.standardize(&r.fingerprint)), r)).collect();
-        near.sort_by(|a, b| a.0.total_cmp(&b.0));
-        near.truncate(self.k.max(1));
-        let Some(nearest) = near.first().map(|n| n.0) else {
+        let mut all: Vec<(f64, &Reference)> = self.references.iter().map(|r| (distance(&me, &self.standardize(&r.fingerprint)), r)).collect();
+        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let Some(nearest) = all.first().map(|n| n.0) else {
             return Prediction { delta: Adaptive::default(), nearest: f64::INFINITY };
         };
-        let (mut sum, mut weights) = (Adaptive::default(), 0.0);
-        for (d, r) in &near {
-            let w = 1.0 / (d + EPS);
-            sum = sum + r.delta * w;
-            weights += w;
-        }
-        Prediction { delta: sum * (1.0 / weights), nearest }
+        let k = self.k.max(1);
+        let mut delta = weighted(all.iter().take(k));
+        let same_scale = |r: &Reference| match (f.wb_kelvin, r.fingerprint.wb_kelvin) {
+            (Some(a), Some(b)) => a == b,
+            _ => true,
+        };
+        let wb = weighted(all.iter().filter(|(_, r)| same_scale(r)).take(k));
+        (delta.mired, delta.tint) = (wb.mired, wb.tint);
+        Prediction { delta, nearest }
     }
 
     /// 95th percentile of the distances between references; beyond it a photo is unlike them all.
@@ -114,4 +117,15 @@ impl Profile {
         d.sort_by(f64::total_cmp);
         d[(((d.len() - 1) as f64) * 0.95).round() as usize]
     }
+}
+
+/// Mean of the references' deltas weighted by 1 / (distance + EPS); zero for none.
+fn weighted<'a>(near: impl Iterator<Item = &'a (f64, &'a Reference)>) -> Adaptive {
+    let (mut sum, mut weights) = (Adaptive::default(), 0.0);
+    for (d, r) in near {
+        let w = 1.0 / (d + EPS);
+        sum = sum + r.delta * w;
+        weights += w;
+    }
+    if weights > 0.0 { sum * (1.0 / weights) } else { Adaptive::default() }
 }

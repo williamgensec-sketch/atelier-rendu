@@ -115,6 +115,10 @@ fn apply_gives_different_settings_to_differently_exposed_photos() {
     learn(&mut s, &refs, &dir).unwrap();
     let targets = others(&mut s, &refs);
     let r = s.execute("look.apply", &json!({"ids": targets, "store": dir})).unwrap();
+    // the demo's pre-edited photos (settings changed, no history step) are left alone
+    let edited: Vec<u64> = r["skipped"].as_array().unwrap().iter().map(|k| k["id"].as_u64().unwrap()).collect();
+    assert!(r["skipped"].as_array().unwrap().iter().all(|k| k["reason"] == "edited"), "{r}");
+    let targets: Vec<u64> = targets.into_iter().filter(|id| !edited.contains(id)).collect();
     assert_eq!(r["processed"].as_u64().unwrap() as usize, targets.len());
     let mut exposures: Vec<f64> = targets.iter().map(|id| s.develop_of(PhotoId(*id)).unwrap().light.exposure).collect();
     exposures.sort_by(f64::total_cmp);
@@ -253,13 +257,14 @@ fn status_sorts_by_score_descending() {
     let refs: Vec<u64> = all.iter().copied().filter(|id| *id != jpg_id).take(3).collect();
     learn(&mut s, &refs, &dir).unwrap();
     let targets: Vec<u64> = all.iter().copied().filter(|id| !refs.contains(id)).collect();
-    s.execute("look.apply", &json!({"ids": targets, "store": dir})).unwrap();
+    let applied = s.execute("look.apply", &json!({"ids": targets, "store": dir})).unwrap();
     let r = s.execute("look.status", &json!({"store": dir})).unwrap();
-    assert_eq!(r["done"].as_u64().unwrap() as usize, targets.len());
+    assert_eq!(r["done"], applied["processed"]);
+    let done = r["done"].as_u64().unwrap() as usize;
     let scores: Vec<u64> = r["photos"].as_array().unwrap().iter().map(|p| p["score"].as_u64().unwrap()).collect();
     assert!(scores.windows(2).all(|w| w[0] >= w[1]), "{scores:?}");
     let csv = std::fs::read_to_string(dir.join("status.csv")).unwrap();
-    assert_eq!(csv.lines().count(), targets.len() + 1);
+    assert_eq!(csv.lines().count(), done + 1);
 }
 
 /// Sets each photo's exposure to its automatic exposure plus `offset(i)`.
@@ -299,4 +304,74 @@ fn validate_does_not_change_any_photo() {
     assert_eq!(before, after);
     assert!(!dir.join("profile.json").exists(), "validating does not replace the learnt look");
     assert!(std::fs::read_dir(&dir).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with("validation-")));
+}
+
+// ---- final review fixes ----
+
+#[test]
+fn apply_redoes_a_done_photo_whose_adaptive_step_was_undone() {
+    let (mut s, refs) = with_refs(3);
+    let dir = store("apply-undone");
+    learn(&mut s, &refs, &dir).unwrap();
+    let t = others(&mut s, &refs)[0];
+    s.execute("look.apply", &json!({"ids": [t], "store": dir})).unwrap();
+    s.execute("edit.undo", &json!({})).unwrap();
+    let r = s.execute("look.apply", &json!({"ids": [t], "store": dir})).unwrap();
+    assert_eq!(r["processed"], 1, "run.json says done, the photo says otherwise: {r}");
+}
+
+#[test]
+fn is_protected_sees_edits_without_a_history_step() {
+    let mut s = Session::with_demo();
+    let id = s.visible()[0];
+    let mut p = (**s.catalog.photo(id).unwrap()).clone();
+    assert_eq!(crate::cmd::look_is_protected(&p), None, "a fresh demo photo is not protected");
+    // a sidecar read, a cleared history or a virtual copy: settings changed, no step to show it
+    let mut d = (*p.develop).clone();
+    d.light.shadows += 30.0;
+    p.develop = std::sync::Arc::new(d);
+    p.history.clear();
+    assert_eq!(crate::cmd::look_is_protected(&p), Some("edited"));
+}
+
+#[test]
+fn apply_skips_virtual_copies_of_references() {
+    let mut s = Session::with_demo();
+    let refs: Vec<u64> = s.visible().iter().take(3).map(|id| id.0).collect();
+    let dir = store("apply-vcopy");
+    learn(&mut s, &refs, &dir).unwrap();
+    s.execute("photo.virtualCopy", &json!({"ids": [refs[0]]})).unwrap();
+    let copy = s.catalog.photos().find(|p| p.copy_of == Some(PhotoId(refs[0]))).unwrap().id.0;
+    let r = s.execute("look.apply", &json!({"ids": [copy], "store": dir})).unwrap();
+    assert_eq!(r["processed"], 0, "{r}");
+    assert_eq!(r["skipped"][0]["reason"], "reference");
+}
+
+#[test]
+fn reapply_with_new_profile_changes_settings() {
+    let mut s = Session::with_demo();
+    let all: Vec<u64> = s.visible().iter().map(|id| id.0).collect();
+    edit_from_auto(&mut s, &all[..3], |_| 0.0);
+    edit_from_auto(&mut s, &all[3..6], |_| 1.0);
+    let dir = store("apply-relearn2");
+    let t = all[7];
+    learn(&mut s, &all[..3], &dir).unwrap();
+    s.execute("look.apply", &json!({"ids": [t], "store": dir})).unwrap();
+    let first = s.develop_of(PhotoId(t)).unwrap().light.exposure;
+    learn(&mut s, &all[3..6], &dir).unwrap();
+    let r = s.execute("look.apply", &json!({"ids": [t], "store": dir})).unwrap();
+    assert_eq!(r["processed"], 1);
+    let second = s.develop_of(PhotoId(t)).unwrap().light.exposure;
+    assert!(second > first + 0.3, "a brighter look must brighten the photo: {first} → {second}");
+}
+
+#[test]
+fn user_white_balance_is_read_as_the_render_sees_it() {
+    // a raw shot at 5000 K, its white balance left as shot: the temp field is only a placeholder
+    let info = lightcraft_pipeline::SourceInfo { raw: true, as_shot_temp: 5000.0, ..Default::default() };
+    let mut d = lightcraft_develop::DevelopSettings::default();
+    d.wb.mode = lightcraft_develop::WbMode::AsShot;
+    d.wb.temp = 9000.0;
+    let a = crate::cmd::look_user_adaptive(&d, &info);
+    assert!((a.mired - 1e6 / 5000.0).abs() < 1.0, "read {} mired, the render uses 200", a.mired);
 }

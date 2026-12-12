@@ -30,7 +30,7 @@ pub mod lens_refresh;
 pub mod library;
 mod look;
 #[cfg(test)]
-pub(crate) use look::is_protected as look_is_protected;
+pub(crate) use look::{is_protected as look_is_protected, user_adaptive as look_user_adaptive};
 pub mod lut_profiles;
 pub mod manage;
 pub mod map;

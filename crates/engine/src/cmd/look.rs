@@ -23,10 +23,21 @@ pub(crate) const LABEL: &str = "Adaptive Look";
 /// History steps that are not the person's own edits.
 const NOT_EDITS: [&str; 4] = ["Import adjustments", "Virtual Copy", "Cleared History", LABEL];
 
-/// Why `look.apply` must leave `photo` alone (`None` when it may develop it): a history step that is
-/// the person's own edit. Errs on the side of leaving photos alone.
+/// Why `look.apply` must leave `photo` alone (`None` when it may develop it): its latest change is
+/// not the Adaptive Look's and it is the person's own edit, shown by a history step or, when no step
+/// shows it (a sidecar read, a cleared history, a virtual copy), by settings that differ from the
+/// import settings. Errs on the side of leaving photos alone.
 pub(crate) fn is_protected(photo: &Photo) -> Option<&'static str> {
-    photo.history.iter().any(|step| !NOT_EDITS.contains(&step.label.as_str())).then_some("edited")
+    if photo.history.last().is_some_and(|step| step.label == LABEL) {
+        return None;
+    }
+    let edited_step = photo.history.iter().any(|step| !NOT_EDITS.contains(&step.label.as_str()));
+    (edited_step || *photo.develop != photo.import_defaults()).then_some("edited")
+}
+
+/// Whether the Adaptive Look's own change is the photo's latest (what `run.json`'s "done" claims).
+pub(crate) fn is_done(photo: &Photo) -> bool {
+    photo.history.last().is_some_and(|step| step.label == LABEL)
 }
 
 pub(crate) fn id_list(p: &Value, key: &str, c: &str) -> Result<Vec<PhotoId>> {
@@ -34,6 +45,13 @@ pub(crate) fn id_list(p: &Value, key: &str, c: &str) -> Result<Vec<PhotoId>> {
         return Err(bad(c, format!("`{key}` must be a list of photo ids")));
     };
     a.iter().map(|v| v.as_u64().map(PhotoId).ok_or_else(|| bad(c, format!("`{key}` must be photo ids (whole numbers)")))).collect()
+}
+
+/// The person's adaptive settings in `user`, its white balance as the render applies it (in AsShot
+/// or preset modes the temperature field is only a placeholder).
+pub(crate) fn user_adaptive(user: &lightcraft_develop::DevelopSettings, info: &lightcraft_pipeline::SourceInfo) -> lightcraft_look::Adaptive {
+    let (temp, tint) = lightcraft_pipeline::auto::current_wb(info, user);
+    lightcraft_look::Adaptive { mired: lightcraft_look::adaptive::mired(temp), tint, ..extract(user) }
 }
 
 /// Builds a profile from `refs` (each developed by hand) with `master`'s style, and the style
@@ -50,7 +68,7 @@ pub(crate) fn build_profile(s: &mut Session, refs: &[PhotoId], master: PhotoId, 
         match analyze::analyze(s, id) {
             Ok(a) => {
                 let user = analyze::normalized(s.develop_of(id).as_deref().cloned().unwrap_or_default(), &a.info);
-                references.push(Reference { id: id.0, fingerprint: a.fingerprint, delta: extract(&user) - a.base_adaptive });
+                references.push(Reference { id: id.0, fingerprint: a.fingerprint, delta: user_adaptive(&user, &a.info) - a.base_adaptive });
             }
             Err(_) => offline.push(id.0),
         }

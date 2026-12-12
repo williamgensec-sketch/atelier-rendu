@@ -76,3 +76,38 @@ fn profile_survives_json_round_trip() {
     other.references[0].delta.exposure = 2.0;
     assert_ne!(other.id(), p.id());
 }
+
+fn with_scale(mut f: Fingerprint, kelvin: bool) -> Fingerprint {
+    f.wb_kelvin = Some(kelvin);
+    f
+}
+
+/// Raw references (Kelvin white balance) warmed by 20 mireds; one JPEG reference (white balance
+/// relative to the camera's), closest of all, left neutral.
+fn mixed_profile() -> Profile {
+    let wb = |exposure, mired| Adaptive { exposure, mired, ..Default::default() };
+    let refs = vec![
+        Reference { id: 1, fingerprint: with_scale(fp(0.0, 100, 12), true), delta: wb(0.3, 20.0) },
+        Reference { id: 2, fingerprint: with_scale(fp(0.3, 200, 13), true), delta: wb(0.3, 20.0) },
+        Reference { id: 3, fingerprint: with_scale(fp(-0.3, 100, 11), true), delta: wb(0.3, 20.0) },
+        Reference { id: 4, fingerprint: with_scale(fp(1.0, 100, 12), false), delta: wb(0.3, 0.0) },
+    ];
+    Profile::build(1, DevelopSettings::default(), refs)
+}
+
+#[test]
+fn predict_takes_white_balance_only_from_references_on_the_same_scale() {
+    let p = mixed_profile();
+    // a raw photo most like the JPEG reference still gets the raw references' white balance
+    let raw = p.predict(&with_scale(fp(1.0, 100, 12), true));
+    assert!((raw.delta.mired - 20.0).abs() < 1e-6, "{}", raw.delta.mired);
+}
+
+#[test]
+fn predict_without_a_reference_on_the_same_scale_leaves_white_balance_alone() {
+    let refs: Vec<Reference> = mixed_profile().references.into_iter().filter(|r| r.id != 4).collect();
+    let p = Profile::build(1, DevelopSettings::default(), refs);
+    let jpeg = p.predict(&with_scale(fp(0.0, 100, 12), false));
+    assert_eq!(jpeg.delta.mired, 0.0);
+    assert!(jpeg.delta.exposure > 0.2, "exposure still transfers: {}", jpeg.delta.exposure);
+}

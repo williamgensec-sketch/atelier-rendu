@@ -27,6 +27,10 @@ pub struct Fingerprint {
     pub values: [Option<f64>; N],
     /// ISO, exposure time, aperture or capture time is missing.
     pub missing_exif: bool,
+    /// Whether the photo's white balance is in Kelvin (raw) or relative to the camera's (JPEG,
+    /// HEIC…): white balance changes only carry between photos on the same scale. `None`: unknown.
+    #[serde(default)]
+    pub wb_kelvin: Option<bool>,
 }
 
 /// Parses an ISO 8601 local time with or without seconds (and ignores fractions and zones after them).
@@ -63,5 +67,6 @@ pub fn fingerprint(exif: &Exif, scene: &SceneStats, auto_mired: f64) -> Fingerpr
             finite(auto_mired),
         ],
         missing_exif: iso.is_none() || time.is_none() || aperture.is_none() || when.is_none(),
+        wb_kelvin: None,
     }
 }

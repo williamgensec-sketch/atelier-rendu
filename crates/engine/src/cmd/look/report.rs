@@ -4,13 +4,13 @@
 use std::path::Path;
 
 use lightcraft_catalog::PhotoId;
+use lightcraft_look::apply as apply_adaptive;
 use lightcraft_look::measure::{mean_delta_e, render_stats};
-use lightcraft_look::{apply as apply_adaptive, extract};
 use serde_json::{Value, json};
 
 use super::analyze::{analyze, normalized, render_image};
 use super::store::{self, Run};
-use super::{build_profile, id_list};
+use super::{build_profile, id_list, user_adaptive};
 use crate::cmd::bad;
 use crate::{Result, Session};
 
@@ -102,7 +102,7 @@ pub(crate) fn validate(s: &mut Session, p: &Value) -> Result<Value> {
         let (ui, pi) = (render_image(&a.src, &a.info, &user), render_image(&a.src, &a.info, &predicted));
         let de = mean_delta_e(&ui, &pi).unwrap_or(0.0);
         let gap = render_stats(&pi).log_mean - render_stats(&ui).log_mean;
-        let d = extract(&predicted) - extract(&user);
+        let d = user_adaptive(&predicted, &a.info) - user_adaptive(&user, &a.info);
         sum_de += de;
         sum_gap += gap.abs();
         rows.push(vec![id.0.to_string(), format!("{de:.3}"), format!("{gap:.3}"), format!("{:.3}", d.exposure), format!("{:.1}", d.mired)]);
