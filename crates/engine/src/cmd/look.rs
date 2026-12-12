@@ -5,6 +5,7 @@
 
 mod analyze;
 mod apply;
+mod report;
 mod store;
 
 use lightcraft_catalog::{Photo, PhotoId};
@@ -28,29 +29,24 @@ pub(crate) fn is_protected(photo: &Photo) -> Option<&'static str> {
     photo.history.iter().any(|step| !NOT_EDITS.contains(&step.label.as_str())).then_some("edited")
 }
 
-fn id_list(p: &Value, key: &str, c: &str) -> Result<Vec<PhotoId>> {
+pub(crate) fn id_list(p: &Value, key: &str, c: &str) -> Result<Vec<PhotoId>> {
     let Some(Value::Array(a)) = p.get(key) else {
         return Err(bad(c, format!("`{key}` must be a list of photo ids")));
     };
     a.iter().map(|v| v.as_u64().map(PhotoId).ok_or_else(|| bad(c, format!("`{key}` must be photo ids (whole numbers)")))).collect()
 }
 
-fn learn(s: &mut Session, p: &Value) -> Result<Value> {
-    const C: &str = "look.learn";
-    let refs = id_list(p, "refs", C)?;
+/// Builds a profile from `refs` (each developed by hand) with `master`'s style, and the style
+/// warnings: references whose style differs from the master's. Changes nothing.
+pub(crate) fn build_profile(s: &mut Session, refs: &[PhotoId], master: PhotoId, c: &str) -> Result<(Profile, Vec<Value>)> {
     if refs.len() < MIN_REFS {
-        return Err(bad(C, format!("needs at least {MIN_REFS} reference photos, got {}", refs.len())));
+        return Err(bad(c, format!("needs at least {MIN_REFS} reference photos, got {}", refs.len())));
     }
-    let master = match p.get("master") {
-        None | Some(Value::Null) => refs[0],
-        Some(v) => v.as_u64().map(PhotoId).filter(|m| refs.contains(m)).ok_or_else(|| bad(C, "`master` must be one of `refs`"))?,
-    };
     if let Some(id) = refs.iter().find(|id| s.catalog.photo(**id).is_none()) {
-        return Err(bad(C, format!("no such photo: {}", id.0)));
+        return Err(bad(c, format!("no such photo: {}", id.0)));
     }
-    let dir = store::dir(s, p, C)?;
     let (mut references, mut offline) = (Vec::new(), Vec::new());
-    for &id in &refs {
+    for &id in refs {
         match analyze::analyze(s, id) {
             Ok(a) => {
                 let user = analyze::normalized(s.develop_of(id).as_deref().cloned().unwrap_or_default(), &a.info);
@@ -60,7 +56,7 @@ fn learn(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     if !offline.is_empty() {
-        return Err(bad(C, format!("these reference photos cannot be read (offline or missing): {offline:?}")));
+        return Err(bad(c, format!("these reference photos cannot be read (offline or missing): {offline:?}")));
     }
     let style = s.develop_of(master).as_deref().cloned().unwrap_or_default();
     let warnings: Vec<Value> = refs
@@ -72,13 +68,42 @@ fn learn(s: &mut Session, p: &Value) -> Result<Value> {
             (!fields.is_empty()).then(|| json!({"id": id.0, "fields": fields}))
         })
         .collect();
-    let profile = Profile::build(master.0, style, references);
+    Ok((Profile::build(master.0, style, references), warnings))
+}
+
+fn learn(s: &mut Session, p: &Value) -> Result<Value> {
+    const C: &str = "look.learn";
+    let refs = id_list(p, "refs", C)?;
+    let master = match p.get("master") {
+        None | Some(Value::Null) => refs.first().copied().unwrap_or(PhotoId(0)),
+        Some(v) => v.as_u64().map(PhotoId).filter(|m| refs.contains(m)).ok_or_else(|| bad(C, "`master` must be one of `refs`"))?,
+    };
+    let dir = store::dir(s, p, C)?;
+    let (profile, warnings) = build_profile(s, &refs, master, C)?;
     store::write_json(&dir.join(store::PROFILE), &profile).map_err(|e| bad(C, e))?;
     Ok(json!({"profile": profile.id(), "references": profile.references.len(), "master": master.0, "styleWarnings": warnings}))
 }
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
+        cmd!(
+            query "look.status",
+            "Adaptive Look Status",
+            [],
+            None,
+            "{store?} → {profileId, done, pending, skipped, review, photos: [{id, file, score, reasons, sequence}] (done photos, highest score first)} — also writes status.csv in the data folder",
+            always,
+            report::status
+        ),
+        cmd!(
+            query "look.validate",
+            "Validate Adaptive Look",
+            [],
+            None,
+            "{refs: [photo ids], holdout: [photo ids developed by hand, not in refs], store?} → {meanDeltaE, meanExposureGapEv, photos: [{id, deltaE, exposureGapEv, sliders}]} — learns from refs and predicts each holdout photo's adaptive settings (keeping its own style), compares renders with the person's; changes no photo or profile; writes validation-<date>.csv",
+            always,
+            report::validate
+        ),
         cmd!(
             "look.apply",
             "Apply Adaptive Look",

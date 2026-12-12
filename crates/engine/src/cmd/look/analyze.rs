@@ -82,3 +82,8 @@ pub(crate) fn analyze(s: &mut Session, id: PhotoId) -> Result<Analysis, String> 
         info,
     })
 }
+
+/// The measuring render itself (8-bit sRGB).
+pub(crate) fn render_image(src: &Rgb32f, info: &SourceInfo, d: &DevelopSettings) -> lightcraft_raster::Rgba8 {
+    lightcraft_pipeline::render(src, info, d, &RenderRequest::fit(MEASURE_EDGE, MEASURE_EDGE)).image
+}

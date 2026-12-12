@@ -241,3 +241,62 @@ fn reapply_with_new_profile_updates_and_clears_old_review_keywords() {
     assert!(!kw.iter().any(|k| k.starts_with("Adaptive Look|Review")), "{kw:?}");
     let _ = first;
 }
+
+// ---- look.status / look.validate ----
+
+#[test]
+fn status_sorts_by_score_descending() {
+    let dir = store("status");
+    let (mut s, jpg_id, _) = session_with_jpeg(&dir);
+    crate::demo::load(&mut s);
+    let all: Vec<u64> = s.visible().iter().map(|id| id.0).collect();
+    let refs: Vec<u64> = all.iter().copied().filter(|id| *id != jpg_id).take(3).collect();
+    learn(&mut s, &refs, &dir).unwrap();
+    let targets: Vec<u64> = all.iter().copied().filter(|id| !refs.contains(id)).collect();
+    s.execute("look.apply", &json!({"ids": targets, "store": dir})).unwrap();
+    let r = s.execute("look.status", &json!({"store": dir})).unwrap();
+    assert_eq!(r["done"].as_u64().unwrap() as usize, targets.len());
+    let scores: Vec<u64> = r["photos"].as_array().unwrap().iter().map(|p| p["score"].as_u64().unwrap()).collect();
+    assert!(scores.windows(2).all(|w| w[0] >= w[1]), "{scores:?}");
+    let csv = std::fs::read_to_string(dir.join("status.csv")).unwrap();
+    assert_eq!(csv.lines().count(), targets.len() + 1);
+}
+
+/// Sets each photo's exposure to its automatic exposure plus `offset(i)`.
+fn edit_from_auto(s: &mut Session, ids: &[u64], offset: impl Fn(usize) -> f64) {
+    for (i, id) in ids.iter().enumerate() {
+        s.execute("develop.auto", &json!({"ids": [id]})).unwrap();
+        let e = s.develop_of(PhotoId(*id)).unwrap().light.exposure;
+        s.execute("develop.set", &json!({"ids": [id], "control": "light.exposure", "value": e + offset(i)})).unwrap();
+    }
+}
+
+fn validate_error(offset: impl Fn(usize) -> f64, tag: &str) -> f64 {
+    let mut s = Session::with_demo();
+    let ids: Vec<u64> = s.visible().iter().map(|id| id.0).collect();
+    edit_from_auto(&mut s, &ids, offset);
+    let n = ids.len() / 2;
+    let r = s.execute("look.validate", &json!({"refs": ids[..n], "holdout": ids[n..], "store": store(tag)})).unwrap();
+    assert_eq!(r["photos"].as_array().unwrap().len(), ids.len() - n);
+    r["meanDeltaE"].as_f64().unwrap()
+}
+
+#[test]
+fn validate_reports_lower_error_for_consistent_editor() {
+    let consistent = validate_error(|_| 0.4, "val-consistent");
+    let erratic = validate_error(|i| [1.5, -1.2, 0.9, -1.5, 1.1, -0.8][i % 6], "val-erratic");
+    assert!(consistent < erratic, "consistent {consistent} vs erratic {erratic}");
+}
+
+#[test]
+fn validate_does_not_change_any_photo() {
+    let (mut s, ids) = with_refs(4);
+    let holdout: Vec<u64> = others(&mut s, &ids)[..2].to_vec();
+    let before: Vec<_> = holdout.iter().map(|id| (**s.catalog.photo(PhotoId(*id)).unwrap()).clone()).collect();
+    let dir = store("val-ro");
+    s.execute("look.validate", &json!({"refs": ids, "holdout": holdout, "store": dir})).unwrap();
+    let after: Vec<_> = holdout.iter().map(|id| (**s.catalog.photo(PhotoId(*id)).unwrap()).clone()).collect();
+    assert_eq!(before, after);
+    assert!(!dir.join("profile.json").exists(), "validating does not replace the learnt look");
+    assert!(std::fs::read_dir(&dir).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with("validation-")));
+}
