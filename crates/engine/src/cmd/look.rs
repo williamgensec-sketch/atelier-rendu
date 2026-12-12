@@ -1,0 +1,89 @@
+//! Adaptive Look (`look.*`): learn a look from a few photos the person developed by hand, then
+//! develop the others towards it, each with settings of its own. The logic lives in
+//! `lightcraft-look`; these commands load previews, render and write settings. Design:
+//! `docs/superpowers/specs/2026-12-12-rendu-adaptatif-design.md`.
+
+mod analyze;
+mod store;
+
+use lightcraft_catalog::{Photo, PhotoId};
+use lightcraft_look::params::MIN_REFS;
+use lightcraft_look::profile::{Profile, Reference};
+use lightcraft_look::{extract, style_differences};
+use serde_json::{Value, json};
+
+use super::{CommandSpec, always, bad, cmd};
+use crate::{Result, Session};
+
+/// History label of every Adaptive Look change.
+pub(crate) const LABEL: &str = "Adaptive Look";
+
+/// History steps that are not the person's own edits.
+const NOT_EDITS: [&str; 4] = ["Import adjustments", "Virtual Copy", "Cleared History", LABEL];
+
+/// Why `look.apply` must leave `photo` alone (`None` when it may develop it): a history step that is
+/// the person's own edit. Errs on the side of leaving photos alone.
+pub(crate) fn is_protected(photo: &Photo) -> Option<&'static str> {
+    photo.history.iter().any(|step| !NOT_EDITS.contains(&step.label.as_str())).then_some("edited")
+}
+
+fn id_list(p: &Value, key: &str, c: &str) -> Result<Vec<PhotoId>> {
+    let Some(Value::Array(a)) = p.get(key) else {
+        return Err(bad(c, format!("`{key}` must be a list of photo ids")));
+    };
+    a.iter().map(|v| v.as_u64().map(PhotoId).ok_or_else(|| bad(c, format!("`{key}` must be photo ids (whole numbers)")))).collect()
+}
+
+fn learn(s: &mut Session, p: &Value) -> Result<Value> {
+    const C: &str = "look.learn";
+    let refs = id_list(p, "refs", C)?;
+    if refs.len() < MIN_REFS {
+        return Err(bad(C, format!("needs at least {MIN_REFS} reference photos, got {}", refs.len())));
+    }
+    let master = match p.get("master") {
+        None | Some(Value::Null) => refs[0],
+        Some(v) => v.as_u64().map(PhotoId).filter(|m| refs.contains(m)).ok_or_else(|| bad(C, "`master` must be one of `refs`"))?,
+    };
+    if let Some(id) = refs.iter().find(|id| s.catalog.photo(**id).is_none()) {
+        return Err(bad(C, format!("no such photo: {}", id.0)));
+    }
+    let dir = store::dir(s, p, C)?;
+    let (mut references, mut offline) = (Vec::new(), Vec::new());
+    for &id in &refs {
+        match analyze::analyze(s, id) {
+            Ok(a) => {
+                let user = analyze::normalized(s.develop_of(id).as_deref().cloned().unwrap_or_default(), &a.info);
+                references.push(Reference { id: id.0, fingerprint: a.fingerprint, delta: extract(&user) - a.base_adaptive });
+            }
+            Err(_) => offline.push(id.0),
+        }
+    }
+    if !offline.is_empty() {
+        return Err(bad(C, format!("these reference photos cannot be read (offline or missing): {offline:?}")));
+    }
+    let style = s.develop_of(master).as_deref().cloned().unwrap_or_default();
+    let warnings: Vec<Value> = refs
+        .iter()
+        .filter(|id| **id != master)
+        .filter_map(|id| {
+            let d = s.develop_of(*id)?;
+            let fields = style_differences(&style, &d);
+            (!fields.is_empty()).then(|| json!({"id": id.0, "fields": fields}))
+        })
+        .collect();
+    let profile = Profile::build(master.0, style, references);
+    store::write_json(&dir.join(store::PROFILE), &profile).map_err(|e| bad(C, e))?;
+    Ok(json!({"profile": profile.id(), "references": profile.references.len(), "master": master.0, "styleWarnings": warnings}))
+}
+
+pub fn specs() -> Vec<CommandSpec> {
+    vec![cmd!(
+        query "look.learn",
+        "Learn Adaptive Look",
+        [],
+        None,
+        "{refs: [photo ids, at least 3, developed by hand], master?: one of refs (whose style every photo gets; default the first), store?: folder (default <library>/adaptive-look)} → {profile, references, master, styleWarnings: [{id, fields}]} — learns how each reference differs from its automatic settings; changes no photo",
+        always,
+        learn
+    )]
+}

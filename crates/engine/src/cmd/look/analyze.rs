@@ -1,0 +1,90 @@
+//! One photo as the Adaptive Look sees it: its automatic settings, fingerprint and render measures.
+
+use std::sync::Arc;
+
+use lightcraft_catalog::PhotoId;
+use lightcraft_develop::{DevelopSettings, WbMode};
+use lightcraft_look::adaptive::mired;
+use lightcraft_look::fingerprint::{Exif, Fingerprint, fingerprint};
+use lightcraft_look::measure::{RenderStats, render_stats, scene_stats};
+use lightcraft_look::{Adaptive, extract};
+use lightcraft_pipeline::{RenderRequest, SourceInfo};
+use lightcraft_raster::Rgb32f;
+
+use crate::Session;
+use crate::media::SourceLevel;
+
+/// Long edge of the renders the Adaptive Look measures.
+pub(crate) const MEASURE_EDGE: usize = 512;
+
+pub(crate) struct Analysis {
+    pub id: PhotoId,
+    pub src: Arc<Rgb32f>,
+    pub info: SourceInfo,
+    /// Default settings with automatic white balance and tone.
+    pub base: DevelopSettings,
+    pub base_adaptive: Adaptive,
+    pub fingerprint: Fingerprint,
+    pub base_render: RenderStats,
+    /// Measures of the photo as shot (default settings).
+    pub as_shot_render: RenderStats,
+    pub as_shot_mired: f64,
+    pub auto_mired: f64,
+}
+
+/// `d` with its white balance on the photo's own scale (what the sliders write).
+pub(crate) fn normalized(mut d: DevelopSettings, info: &SourceInfo) -> DevelopSettings {
+    lightcraft_pipeline::local::normalize_wb(&mut d, info);
+    d
+}
+
+pub(crate) fn measure(src: &Rgb32f, info: &SourceInfo, d: &DevelopSettings) -> RenderStats {
+    render_stats(&lightcraft_pipeline::render(src, info, d, &RenderRequest::fit(MEASURE_EDGE, MEASURE_EDGE)).image)
+}
+
+/// Analyses photo `id`; `Err` when its preview cannot be read (offline drive, missing file).
+pub(crate) fn analyze(s: &mut Session, id: PhotoId) -> Result<Analysis, String> {
+    let photo = s.catalog.photo(id).ok_or("no such photo")?.clone();
+    let src = s.source_now(id, SourceLevel::Thumb)?;
+    let info = s.source_info(id);
+    let as_shot = normalized(DevelopSettings::default(), &info);
+    let mut base = as_shot.clone();
+    let (temp, tint) = lightcraft_pipeline::auto::auto_wb(&src, &info);
+    base.wb.mode = WbMode::Auto;
+    base.wb.temp = temp;
+    base.wb.tint = tint;
+    let a = lightcraft_pipeline::auto::auto_tone(&src, &info, &base);
+    base.light.exposure = a.exposure;
+    base.light.contrast = a.contrast;
+    base.light.highlights = a.highlights;
+    base.light.shadows = a.shadows;
+    base.light.whites = a.whites;
+    base.light.blacks = a.blacks;
+    base.color.vibrance = a.vibrance;
+    base.color.saturation = a.saturation;
+    let mut scene = scene_stats(&src);
+    if let Some(ev) = lightcraft_pipeline::auto::scene_log_mean(&src, &info, &base) {
+        scene.log_mean_ev = ev;
+    }
+    let m = &photo.meta;
+    let exif = Exif {
+        iso: m.iso,
+        exposure_s: m.exposure_time.or_else(|| lightcraft_catalog::parse_shutter_seconds(&m.shutter)),
+        aperture: m.aperture,
+        captured: photo.captured.clone(),
+        flash: m.flash,
+    };
+    let auto_mired = mired(temp);
+    Ok(Analysis {
+        id,
+        fingerprint: fingerprint(&exif, &scene, auto_mired),
+        base_adaptive: extract(&base),
+        base_render: measure(&src, &info, &base),
+        as_shot_render: measure(&src, &info, &as_shot),
+        as_shot_mired: mired(lightcraft_pipeline::auto::current_wb(&info, &as_shot).0),
+        auto_mired,
+        base,
+        src,
+        info,
+    })
+}
