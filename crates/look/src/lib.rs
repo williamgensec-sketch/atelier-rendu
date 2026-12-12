@@ -14,6 +14,7 @@ pub mod fingerprint;
 pub mod measure;
 pub mod params;
 pub mod profile;
+pub mod sequence;
 pub mod style;
 
 pub use adaptive::{Adaptive, apply, extract};
