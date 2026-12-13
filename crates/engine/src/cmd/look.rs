@@ -111,7 +111,7 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(
             query "look.status",
             "Adaptive Look Status",
-            ["Photo"],
+            ["Photo", "Adaptive Look"],
             None,
             "{store?} → {profileId, done, pending, skipped, review, photos: [{id, file, score, reasons, sequence}] (done photos, highest score first)} — also writes status.csv in the data folder",
             always,
@@ -132,7 +132,7 @@ pub fn specs() -> Vec<CommandSpec> {
             ..cmd!(
                 "look.apply",
                 "Apply Adaptive Look",
-                ["Photo"],
+                ["Photo", "Adaptive Look"],
                 None,
                 "{ids?, force?: bool (also develop photos edited by hand, and photos already done), reviewThreshold?: 0–100 (default 60), chunk?: photos per history step (default 200), store?} → {processed, pending: [ids that cannot be read now, tried again next run], skipped: [{id, reason: reference|edited|done}], review: photos flagged `Adaptive Look|Review`} — develops each photo with its own settings towards the learnt look; one history step per 200 photos",
                 has_selection,
@@ -142,7 +142,7 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(
         query "look.learn",
         "Learn Adaptive Look from Selection",
-        ["Photo"],
+        ["Photo", "Adaptive Look"],
         None,
         "{refs?: [photo ids, at least 3, developed by hand] (default: the selection), master?: one of refs (whose style every photo gets; default the active photo when refs is the selection, else the first), store?: folder (default <library>/adaptive-look)} → {profile, references, master, styleWarnings: [{id, fields}]} — learns how each reference differs from its automatic settings; changes no photo",
         always,

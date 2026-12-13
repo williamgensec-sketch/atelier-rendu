@@ -137,7 +137,6 @@ pub(crate) fn poll(app: &mut LightcraftApp, ctx: &egui::Context) {
                         task.cancel();
                         app.look = None;
                         app.toast(ctx, e.to_string());
-                        return;
                     }
                     (Ok(_), None) => {}
                 }

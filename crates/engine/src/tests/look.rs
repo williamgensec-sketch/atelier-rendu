@@ -511,7 +511,7 @@ fn learn_defaults_to_the_selection() {
 fn look_commands_are_in_the_photo_menu() {
     let menu = |id: &str| crate::cmd::command_specs().iter().find(|c| c.id == id).map(|c| c.menu.to_vec()).unwrap();
     for id in ["look.learn", "look.apply", "look.status"] {
-        assert_eq!(menu(id), vec!["Photo"], "{id}");
+        assert_eq!(menu(id), vec!["Photo", "Adaptive Look"], "{id}");
     }
     assert!(menu("look.validate").is_empty(), "validation stays a command-line tool");
 }
