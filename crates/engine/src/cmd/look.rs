@@ -14,7 +14,7 @@ use lightcraft_look::profile::{Profile, Reference};
 use lightcraft_look::{extract, style_differences};
 use serde_json::{Value, json};
 
-use super::{CommandSpec, always, bad, cmd};
+use super::{CommandSpec, always, bad, cmd, has_selection};
 use crate::{Result, Session};
 
 /// History label of every Adaptive Look change.
@@ -91,9 +91,13 @@ pub(crate) fn build_profile(s: &mut Session, refs: &[PhotoId], master: PhotoId, 
 
 fn learn(s: &mut Session, p: &Value) -> Result<Value> {
     const C: &str = "look.learn";
-    let refs = id_list(p, "refs", C)?;
+    let refs = match p.get("refs") {
+        None | Some(Value::Null) => s.selection.ids.clone(),
+        Some(_) => id_list(p, "refs", C)?,
+    };
+    let default_master = s.selection.active.filter(|a| p.get("refs").is_none() && refs.contains(a)).or_else(|| refs.first().copied());
     let master = match p.get("master") {
-        None | Some(Value::Null) => refs.first().copied().unwrap_or(PhotoId(0)),
+        None | Some(Value::Null) => default_master.unwrap_or(PhotoId(0)),
         Some(v) => v.as_u64().map(PhotoId).filter(|m| refs.contains(m)).ok_or_else(|| bad(C, "`master` must be one of `refs`"))?,
     };
     let dir = store::dir(s, p, C)?;
@@ -107,7 +111,7 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(
             query "look.status",
             "Adaptive Look Status",
-            [],
+            ["Photo"],
             None,
             "{store?} → {profileId, done, pending, skipped, review, photos: [{id, file, score, reasons, sequence}] (done photos, highest score first)} — also writes status.csv in the data folder",
             always,
@@ -122,21 +126,25 @@ pub fn specs() -> Vec<CommandSpec> {
             always,
             report::validate
         ),
-        cmd!(
-            "look.apply",
-            "Apply Adaptive Look",
-            [],
-            None,
-            "{ids?, force?: bool (also develop photos edited by hand, and photos already done), reviewThreshold?: 0–100 (default 60), store?} → {processed, pending: [ids that cannot be read now, tried again next run], skipped: [{id, reason: reference|edited|done}], review: photos flagged `Adaptive Look|Review`} — develops each photo with its own settings towards the learnt look; one history step per 200 photos",
-            always,
-            apply::run
-        ),
+        CommandSpec {
+            // `ids` from the command line or an agent; the selection from the menu
+            explicit_targets: true,
+            ..cmd!(
+                "look.apply",
+                "Apply Adaptive Look",
+                ["Photo"],
+                None,
+                "{ids?, force?: bool (also develop photos edited by hand, and photos already done), reviewThreshold?: 0–100 (default 60), store?} → {processed, pending: [ids that cannot be read now, tried again next run], skipped: [{id, reason: reference|edited|done}], review: photos flagged `Adaptive Look|Review`} — develops each photo with its own settings towards the learnt look; one history step per 200 photos",
+                has_selection,
+                apply::run
+            )
+        },
         cmd!(
         query "look.learn",
-        "Learn Adaptive Look",
-        [],
+        "Learn Adaptive Look from Selection",
+        ["Photo"],
         None,
-        "{refs: [photo ids, at least 3, developed by hand], master?: one of refs (whose style every photo gets; default the first), store?: folder (default <library>/adaptive-look)} → {profile, references, master, styleWarnings: [{id, fields}]} — learns how each reference differs from its automatic settings; changes no photo",
+        "{refs?: [photo ids, at least 3, developed by hand] (default: the selection), master?: one of refs (whose style every photo gets; default the active photo when refs is the selection, else the first), store?: folder (default <library>/adaptive-look)} → {profile, references, master, styleWarnings: [{id, fields}]} — learns how each reference differs from its automatic settings; changes no photo",
         always,
         learn
         ),

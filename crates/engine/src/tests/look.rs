@@ -475,3 +475,43 @@ fn apply_job_unreadable_source_is_pending() {
     assert_eq!(out.iter().flat_map(|o| o.pending.clone()).collect::<Vec<_>>(), vec![jpg_id]);
     assert_eq!(status_of(&run_json(&dir), jpg_id), "pending");
 }
+
+// ---- V2: menus, learning from the selection, the review album ----
+
+fn albums_named(s: &Session, name: &str) -> Vec<u64> {
+    s.catalog.albums().filter(|a| a.name == name).map(|a| a.id.0).collect()
+}
+
+#[test]
+fn apply_creates_the_review_smart_album_once() {
+    let dir = store("review-album");
+    let (mut s, jpg_id, _) = session_with_jpeg(&dir);
+    crate::demo::load(&mut s);
+    let refs: Vec<u64> = s.visible().iter().map(|id| id.0).filter(|id| *id != jpg_id).take(3).collect();
+    learn(&mut s, &refs, &dir).unwrap();
+    s.execute("look.apply", &json!({"ids": [jpg_id], "store": dir, "reviewThreshold": 1})).unwrap();
+    s.execute("look.apply", &json!({"ids": [jpg_id], "store": dir, "reviewThreshold": 1, "force": true})).unwrap();
+    let albums = albums_named(&s, crate::look_job::REVIEW_ALBUM);
+    assert_eq!(albums.len(), 1, "one review album, however many runs");
+    s.execute("library.source", &json!({"kind": "album", "id": albums[0]})).unwrap();
+    assert!(s.visible().contains(&PhotoId(jpg_id)), "the flagged photo is in the review album");
+}
+
+#[test]
+fn learn_defaults_to_the_selection() {
+    let (mut s, ids) = with_refs(3);
+    s.execute("library.select", &json!({"ids": ids, "active": ids[1]})).unwrap();
+    let dir = store("learn-selection");
+    let r = s.execute("look.learn", &json!({"store": dir})).unwrap();
+    assert_eq!(r["references"], 3);
+    assert_eq!(r["master"], ids[1], "the active photo is the master");
+}
+
+#[test]
+fn look_commands_are_in_the_photo_menu() {
+    let menu = |id: &str| crate::cmd::command_specs().iter().find(|c| c.id == id).map(|c| c.menu.to_vec()).unwrap();
+    for id in ["look.learn", "look.apply", "look.status"] {
+        assert_eq!(menu(id), vec!["Photo"], "{id}");
+    }
+    assert!(menu("look.validate").is_empty(), "validation stays a command-line tool");
+}

@@ -30,6 +30,19 @@ use crate::{Result, Session};
 
 const C: &str = "look.apply";
 
+/// The smart album of the photos to check, created the first time a run flags one.
+pub const REVIEW_ALBUM: &str = "Adaptive Look – Review";
+
+/// Creates [`REVIEW_ALBUM`] unless an album of that name exists.
+fn ensure_review_album(s: &mut Session) -> Result<()> {
+    if s.catalog.albums().any(|a| a.name == REVIEW_ALBUM) {
+        return Ok(());
+    }
+    let rules = json!({"ruleSet": {"match": "all", "rules": [{"field": "keywords", "op": "is", "value": lightcraft_look::score::REVIEW_KEYWORD}]}});
+    s.execute("album.createSmart", &json!({"name": REVIEW_ALBUM, "rules": rules}))?;
+    Ok(())
+}
+
 /// One photo to develop, as it was when the run was prepared.
 struct Target {
     photo: Arc<Photo>,
@@ -354,6 +367,9 @@ pub fn apply_chunk(s: &mut Session, prep: &Prepared, chunk: Chunk) -> Result<Chu
         s.persist()?;
     }
     store::write_json(&path, &runlog).map_err(|e| bad(C, e))?;
+    if out.review > 0 {
+        ensure_review_album(s)?;
+    }
     Ok(out)
 }
 
