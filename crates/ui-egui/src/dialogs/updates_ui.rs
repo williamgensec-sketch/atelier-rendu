@@ -62,7 +62,8 @@ impl LightcraftApp {
     /// Whether the app asks for a newer release when it starts (off until the desktop app turns it on).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn set_startup_update_check(&mut self, on: bool) {
-        self.updates_rt.startup_check = on;
+        // the fork's builds are not on the official feed (crate::fork)
+        self.updates_rt.startup_check = on && !crate::fork::UPDATES_FROM_FORK;
     }
 
     /// Starts the helper of a ready update, which installs it once the process has exited. Call it
@@ -372,6 +373,9 @@ fn show_web_result(ctx: &egui::Context, message: Option<&str>) -> bool {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "updates_external155_tests.rs"]
 mod updates_external155_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "updates_fork_tests.rs"]
+mod updates_fork_tests;
 
 #[cfg(test)]
 mod tests {

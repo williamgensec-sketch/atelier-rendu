@@ -29,6 +29,7 @@ mod drop_overlay;
 pub mod export_task;
 mod find_similar;
 mod focus_scan;
+pub mod fork;
 mod frame_rate;
 pub mod headless;
 pub mod i18n;
@@ -36,6 +37,7 @@ pub mod icons;
 pub mod lens_db;
 pub mod lightroom_import;
 pub mod links;
+pub mod look_task;
 pub mod loupe_timing;
 pub mod menus;
 mod missing_sweep;
@@ -394,6 +396,8 @@ pub struct LightcraftApp {
     pub shown_library: Option<u64>,
     /// A background export in progress.
     pub export: Option<export_task::ExportTask>,
+    /// A background Apply Adaptive Look run.
+    pub look: Option<look_task::LookTask>,
     /// Background file-system work of other commands (Find Missing Photos, auto import…).
     pub tasks: tasks::Tasks,
     /// The files of the last finished background export (`ui.inspect` → `export.last`).

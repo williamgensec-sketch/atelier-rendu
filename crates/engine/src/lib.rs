@@ -62,6 +62,7 @@ pub mod lightroom_job;
 mod lightroom_sqlite;
 pub mod locations;
 pub mod logging;
+pub mod look_job;
 pub mod map;
 pub mod media;
 pub mod memory;

@@ -196,6 +196,7 @@ impl LightcraftApp {
             review_pending_listed: None,
             shown_library: None,
             export: None,
+            look: None,
             tasks: Default::default(),
             last_export_result: None,
             slideshow_export_reported: true,

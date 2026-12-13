@@ -272,6 +272,7 @@ const LAYOUT: &[(&str, &[&str])] = &[
             "develop.matchExposure",
             "develop.updateProcess",
             "dialog.createPreset",
+            "@Adaptive Look",
             "---",
             "@Metadata",
             "---",

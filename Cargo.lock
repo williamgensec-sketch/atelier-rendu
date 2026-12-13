@@ -5885,6 +5885,7 @@ dependencies = [
  "lightcraft-geom",
  "lightcraft-gpu",
  "lightcraft-lensdb",
+ "lightcraft-look",
  "lightcraft-merge",
  "lightcraft-meta",
  "lightcraft-pipeline",
@@ -5997,6 +5998,17 @@ dependencies = [
  "libc",
  "lightcraft-develop",
  "lightcraft-geom",
+]
+
+[[package]]
+name = "lightcraft-look"
+version = "0.22.0"
+dependencies = [
+ "chrono",
+ "lightcraft-develop",
+ "lightcraft-raster",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
