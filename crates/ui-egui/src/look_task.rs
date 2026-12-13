@@ -16,6 +16,7 @@ use crate::LightcraftApp;
 enum Msg {
     Chunk(Chunk),
     Done,
+    Failed(String),
 }
 
 /// A run in progress.
@@ -24,7 +25,9 @@ pub struct LookTask {
     prep: Prepared,
     cancel: Arc<AtomicBool>,
     totals: ChunkOutcome,
-    _guard: TaskGuard,
+    /// Photos the run tries; the row counts analysing them, then writing them (2 × photos).
+    photos: u64,
+    guard: TaskGuard,
 }
 
 impl LookTask {
@@ -43,22 +46,30 @@ pub(crate) fn command(app: &mut LightcraftApp, params: &Value) -> Result<Value, 
     let photos = job.len();
     let cancel = Arc::new(AtomicBool::new(false));
     let guard = app.session.activity.start("look", "Applying Adaptive Look", Cancel::Flag(cancel.clone()));
-    guard.progress(0, photos as u64);
+    let steps = 2 * photos as u64;
+    guard.progress(0, steps);
     let row = guard.handle();
     let (tx, rx) = channel();
     let stop = cancel.clone();
     let work = move || {
-        job.run(&stop, &mut |done, total| row.progress(done, total), &mut |chunk| {
-            let _ = tx.send(Msg::Chunk(chunk));
+        let chunks = tx.clone();
+        // a panic is reported as a failure, not as a run that developed nothing
+        let r = lightcraft_engine::guard::catch("Apply Adaptive Look", move || {
+            job.run(&stop, &mut |done, _| row.progress(done, steps), &mut |chunk| {
+                let _ = chunks.send(Msg::Chunk(chunk));
+            });
         });
-        let _ = tx.send(Msg::Done);
+        let _ = tx.send(match r {
+            Ok(()) => Msg::Done,
+            Err(e) => Msg::Failed(e),
+        });
     };
     #[cfg(not(target_arch = "wasm32"))]
     std::thread::Builder::new().name("adaptive-look".into()).spawn(work).map_err(|e| e.to_string())?;
     #[cfg(target_arch = "wasm32")]
     work();
     let skipped = prep.skipped().len();
-    app.look = Some(LookTask { rx, prep, cancel, totals: ChunkOutcome::default(), _guard: guard });
+    app.look = Some(LookTask { rx, prep, cancel, totals: ChunkOutcome::default(), photos: photos as u64, guard });
     if let Some(ctx) = &app.tasks.repaint {
         ctx.request_repaint();
     }
@@ -82,17 +93,25 @@ fn summary(t: &ChunkOutcome, cancelled: bool) -> String {
     m
 }
 
-/// Per frame: writes the chunks the worker finished; ends the task when it is done or fails.
+/// Per frame: writes at most one chunk the worker finished (a chunk is a commit, a save and its
+/// sidecars: several in one frame would freeze the window); ends the task when it is done, fails,
+/// or another library was opened.
 pub(crate) fn poll(app: &mut LightcraftApp, ctx: &egui::Context) {
-    loop {
+    {
         let Some(task) = &mut app.look else { return };
+        if app.session.library_generation() != task.prep.library() {
+            task.cancel();
+            app.look = None;
+            app.toast(ctx, crate::i18n::tr("Apply Adaptive Look stopped: another library was opened").to_string());
+            return;
+        }
         let msg = match task.rx.try_recv() {
             Ok(m) => m,
             Err(TryRecvError::Empty) => {
                 ctx.request_repaint_after(std::time::Duration::from_millis(100));
                 return;
             }
-            Err(TryRecvError::Disconnected) => Msg::Done,
+            Err(TryRecvError::Disconnected) => Msg::Failed(crate::i18n::tr("Apply Adaptive Look stopped unexpectedly").to_string()),
         };
         match msg {
             Msg::Chunk(chunk) => {
@@ -110,6 +129,9 @@ pub(crate) fn poll(app: &mut LightcraftApp, ctx: &egui::Context) {
                         t.review += o.review;
                         t.pending.extend(o.pending);
                         t.changed.extend(o.changed);
+                        let written = (t.processed + t.pending.len() + t.changed.len()) as u64;
+                        task.guard.progress(task.photos + written.min(task.photos), 2 * task.photos);
+                        ctx.request_repaint();
                     }
                     (Err(e), _) => {
                         task.cancel();
@@ -125,7 +147,11 @@ pub(crate) fn poll(app: &mut LightcraftApp, ctx: &egui::Context) {
                 let text = summary(&task.totals, cancelled);
                 app.look = None;
                 app.toast(ctx, text);
-                return;
+            }
+            Msg::Failed(e) => {
+                let text = format!("{} — {e}", summary(&task.totals, true));
+                app.look = None;
+                app.toast(ctx, text);
             }
         }
     }
@@ -228,6 +254,17 @@ mod tests {
         app.run("look.apply", json!({"ids": t, "store": store})).unwrap();
         wait(&mut app);
         assert!(t.iter().all(|id| last_label(&app, *id).as_deref() == Some("Adaptive Look")));
+    }
+
+    #[test]
+    fn another_library_ends_the_task_at_the_next_frame() {
+        let (mut app, store, t) = app_with_look("library-frame");
+        app.run("look.apply", json!({"ids": t, "store": store})).unwrap();
+        app.session = lightcraft_engine::Session::with_demo();
+        poll(&mut app, &egui::Context::default());
+        assert!(app.look.is_none(), "the run belongs to the library that was closed");
+        let e = app.run("look.apply", json!({"ids": t, "store": store}));
+        assert!(e.as_ref().err().is_none_or(|e| !e.contains("already running")), "{e:?}");
     }
 
     #[test]

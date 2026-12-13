@@ -84,6 +84,11 @@ impl Prepared {
     pub fn skipped(&self) -> &[(u64, String)] {
         &self.skipped
     }
+
+    /// The library generation the run was prepared in ([`Session::library_generation`]).
+    pub fn library(&self) -> u64 {
+        self.library
+    }
 }
 
 /// A finished chunk: the settings and review keywords of its photos, and the photos that could not

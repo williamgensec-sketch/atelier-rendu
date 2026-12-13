@@ -35,8 +35,10 @@ régulier d'une référence à l'autre, donc mieux transposable.
 2. **Appliquer** : sélectionnez les photos à développer (**Cmd+A** pour toutes), puis
    **Photo › Apply Adaptive Look**. Le travail se fait en arrière-plan : une ligne « Applying Adaptive Look »
    apparaît en haut à gauche avec la progression et une **✕** pour arrêter. Vous pouvez continuer à trier ;
-   une photo que vous retouchez pendant le passage garde votre retouche. Arrêté ou interrompu, le passage
-   reprend où il en était la fois suivante.
+   une photo que vous retouchez pendant le passage garde votre retouche. Le passage a deux temps : il
+   analyse d'abord toutes les photos (première moitié de la barre), puis les écrit par paquets de 200
+   (seconde moitié). Arrêté ou interrompu pendant l'écriture, il garde les paquets déjà écrits et reprend
+   la suite la fois suivante ; arrêté pendant l'analyse, il n'a encore rien écrit et repart du début.
 3. **Vérifier** : l'album intelligent **« Adaptive Look – Review »** (créé au premier passage) réunit les
    photos à regarder. **Photo › Adaptive Look Status** affiche le bilan.
 
