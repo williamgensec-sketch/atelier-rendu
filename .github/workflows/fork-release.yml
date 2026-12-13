@@ -73,9 +73,9 @@ jobs:
             echo
             echo "Changes:"
             if [ -n "$prev" ]; then
-              git log --no-merges --format='- %s' "$prev..HEAD" | head -n 60
+              git log -n 60 --no-merges --format='- %s' "$prev..HEAD"
             else
-              git log --no-merges --format='- %s' -n 30
+              git log -n 30 --no-merges --format='- %s'
             fi
           } >"$RUNNER_TEMP/notes.md"
           gh release create "$TAG" "$DIST"/lightcraft-*-macos-universal.dmg \
