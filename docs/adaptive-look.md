@@ -1,4 +1,4 @@
-# Adaptive Look (Rendu adaptatif) — V1, command line
+# Adaptive Look (Rendu adaptatif)
 
 *English summary below.*
 
@@ -12,6 +12,35 @@ réglages automatiques, l'écart moyen des 3 références qui lui ressemblent le
 
 Conseil : partez de **Réglages auto (Maj+A)** pour retoucher vos références. L'écart appris sera plus
 régulier d'une référence à l'autre, donc mieux transposable.
+
+## Installer et mettre à jour l'app
+
+1. Ouvrez la page **Releases** de votre copie GitHub (`atelier-rendu`) et téléchargez le dernier
+   `lightcraft-…-macos-universal.dmg`.
+2. Ouvrez le .dmg et glissez **LightCraft** dans **Applications** (remplacez l'ancienne version si besoin ;
+   vos bibliothèques et réglages ne sont pas touchés).
+3. Premier lancement : l'app n'est pas signée par Apple, macOS la bloque. Allez dans
+   **Réglages Système › Confidentialité et sécurité**, en bas : **« Ouvrir quand même »**, puis confirmez.
+   À refaire une fois par nouvelle version. (Sur macOS 15, le clic droit › Ouvrir ne suffit plus.)
+4. Mises à jour : sur la page GitHub de la copie, **Watch › Custom › Releases** pour être prévenu par
+   e-mail. Dans l'app, **Aide › Rechercher des mises à jour…** ouvre la page Releases : la mise à jour
+   automatique de LightCraft est coupée dans cette version, elle installerait la version officielle, sans
+   le rendu adaptatif.
+
+## Dans l'application
+
+1. **Apprendre** : sélectionnez vos photos de référence retouchées (au moins 3, idéalement 10 à 20),
+   cliquez celle dont le style (courbes, couleurs, grain…) doit servir à toutes pour qu'elle soit la photo
+   active, puis **Photo › Learn Adaptive Look from Selection**.
+2. **Appliquer** : sélectionnez les photos à développer (**Cmd+A** pour toutes), puis
+   **Photo › Apply Adaptive Look**. Le travail se fait en arrière-plan : une ligne « Applying Adaptive Look »
+   apparaît en haut à gauche avec la progression et une **✕** pour arrêter. Vous pouvez continuer à trier ;
+   une photo que vous retouchez pendant le passage garde votre retouche. Arrêté ou interrompu, le passage
+   reprend où il en était la fois suivante.
+3. **Vérifier** : l'album intelligent **« Adaptive Look – Review »** (créé au premier passage) réunit les
+   photos à regarder. **Photo › Adaptive Look Status** affiche le bilan.
+
+Les mêmes commandes existent en ligne de commande, ci-dessous.
 
 ## Organisation recommandée sur le SSD
 
