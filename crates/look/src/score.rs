@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::params::REVIEW_THRESHOLD;
+use crate::params::{REVIEW_THRESHOLD, TONE_REVIEW_GAP};
 
 /// Keyword every flagged photo gets; bands go one level below it.
 pub const REVIEW_KEYWORD: &str = "Adaptive Look|Review";
@@ -16,6 +16,7 @@ pub enum Reason {
     Blurry,
     FarFromReferences,
     MissingExif,
+    ContrastFar,
 }
 
 impl Reason {
@@ -27,6 +28,7 @@ impl Reason {
             Reason::Blurry => "much less sharp than the rest of its sequence",
             Reason::FarFromReferences => "unlike every reference",
             Reason::MissingExif => "capture data missing",
+            Reason::ContrastFar => "contrast or depth still far from the references' within the limits",
         }
     }
 
@@ -38,6 +40,7 @@ impl Reason {
             Reason::Blurry => 30,
             Reason::FarFromReferences => 25,
             Reason::MissingExif => 10,
+            Reason::ContrastFar => 25,
         }
     }
 }
@@ -57,6 +60,8 @@ pub struct ScoreInput {
     pub nearest: f64,
     pub far_threshold: f64,
     pub missing_exif: bool,
+    /// Distance left between the render's contrast signature and the target's (`None`: no target).
+    pub contrast_gap: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -73,6 +78,7 @@ pub fn score(i: &ScoreInput) -> Score {
         (Reason::Blurry, i.seq_median_sharpness.is_some_and(|m| i.sharpness < 0.35 * m)),
         (Reason::FarFromReferences, i.nearest > i.far_threshold),
         (Reason::MissingExif, i.missing_exif),
+        (Reason::ContrastFar, i.contrast_gap.is_some_and(|g| g > TONE_REVIEW_GAP)),
     ];
     let reasons: Vec<Reason> = checks.into_iter().filter_map(|(r, hit)| hit.then_some(r)).collect();
     let value = reasons.iter().map(Reason::weight).sum::<u32>().min(100) as u8;

@@ -17,6 +17,7 @@ pub mod profile;
 pub mod score;
 pub mod sequence;
 pub mod style;
+pub mod tones;
 
 pub use adaptive::{Adaptive, apply, extract};
 pub use style::{copy_style, style_differences};

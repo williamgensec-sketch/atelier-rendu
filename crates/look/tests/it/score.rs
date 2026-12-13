@@ -11,6 +11,7 @@ fn clean() -> ScoreInput {
         nearest: 1.0,
         far_threshold: 3.0,
         missing_exif: false,
+        contrast_gap: Some(0.01),
     }
 }
 
@@ -30,6 +31,7 @@ fn each_problem_adds_its_reason() {
         (ScoreInput { sharpness: 0.002, ..clean() }, Reason::Blurry),
         (ScoreInput { nearest: 4.0, ..clean() }, Reason::FarFromReferences),
         (ScoreInput { missing_exif: true, ..clean() }, Reason::MissingExif),
+        (ScoreInput { contrast_gap: Some(0.3), ..clean() }, Reason::ContrastFar),
     ];
     let base = score(&clean()).value;
     for (input, reason) in cases {

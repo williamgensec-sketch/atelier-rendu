@@ -7,11 +7,12 @@ use serde::{Deserialize, Serialize};
 use crate::Adaptive;
 use crate::fingerprint::{Fingerprint, N};
 use crate::params::{EPS, K};
+use crate::tones::{Signature, weighted_mean};
 
 /// Format of `profile.json`.
 pub const VERSION: u32 = 1;
 /// The prediction method; a photo developed by another algorithm is developed again.
-pub const ALGORITHM: u32 = 1;
+pub const ALGORITHM: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Reference {
@@ -19,6 +20,14 @@ pub struct Reference {
     pub fingerprint: Fingerprint,
     /// The person's adaptive settings minus the reference's automatic ones.
     pub delta: Adaptive,
+    /// The contrast signature of the reference as the person developed it (`None` in profiles
+    /// learnt before contrast matching: learn again to use it).
+    #[serde(default)]
+    pub signature: Option<Signature>,
+    /// The signature of the reference with its automatic settings, so the person's change of
+    /// contrast and depth is `signature − auto_signature`.
+    #[serde(default)]
+    pub auto_signature: Option<Signature>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -33,6 +42,30 @@ pub struct Profile {
     pub mean: [f64; N],
     pub std: [f64; N],
     pub k: usize,
+    /// Contrast and depth fit: `None` keeps it off (it did not bring the references closer to the
+    /// person's own edits when learning); else how far targets lean towards the references' result
+    /// ([`ContrastTarget::pull`]).
+    #[serde(default)]
+    pub contrast_pull: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContrastTarget {
+    /// The person's change of signature from the automatic settings'.
+    pub change: Signature,
+    /// The signature the person ended with.
+    pub result: Signature,
+    /// How far the target leans from the change towards the result (0–1).
+    pub pull: f64,
+}
+
+impl ContrastTarget {
+    /// The signature a photo whose automatic settings render as `auto` aims for: the person's
+    /// change from automatic, pulled by [`Self::pull`] towards the references' result, so a flat
+    /// photo gets more and an already contrasty one less.
+    pub fn for_photo(&self, auto: &Signature) -> Signature {
+        auto.plus(&self.change).towards(&self.result, self.pull)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -40,6 +73,10 @@ pub struct Prediction {
     pub delta: Adaptive,
     /// Distance to the closest reference, in standardized units.
     pub nearest: f64,
+    /// Contrast and depth of the closest references (those that have them): how the person changed
+    /// the signature from the automatic settings', and the signature they ended with. `None` when
+    /// the profile's contrast fit is off.
+    pub contrast: Option<ContrastTarget>,
 }
 
 fn distance(a: &[f64; N], b: &[f64; N]) -> f64 {
@@ -60,7 +97,7 @@ impl Profile {
             mean[i] = m;
             std[i] = if sd > 1e-9 { sd } else { 1.0 };
         }
-        Self { version: VERSION, algorithm: ALGORITHM, master, style, references, mean, std, k: K }
+        Self { version: VERSION, algorithm: ALGORITHM, master, style, references, mean, std, k: K, contrast_pull: None }
     }
 
     /// A stable identifier of this profile's content (FNV-1a of its JSON), to tell runs apart.
@@ -89,7 +126,7 @@ impl Profile {
         let mut all: Vec<(f64, &Reference)> = self.references.iter().map(|r| (distance(&me, &self.standardize(&r.fingerprint)), r)).collect();
         all.sort_by(|a, b| a.0.total_cmp(&b.0));
         let Some(nearest) = all.first().map(|n| n.0) else {
-            return Prediction { delta: Adaptive::default(), nearest: f64::INFINITY };
+            return Prediction { delta: Adaptive::default(), nearest: f64::INFINITY, contrast: None };
         };
         let k = self.k.max(1);
         let mut delta = weighted(all.iter().take(k));
@@ -99,7 +136,14 @@ impl Profile {
         };
         let wb = weighted(all.iter().filter(|(_, r)| same_scale(r)).take(k));
         (delta.mired, delta.tint) = (wb.mired, wb.tint);
-        Prediction { delta, nearest }
+        let with: Vec<(f64, Signature, Signature)> =
+            all.iter().filter_map(|(d, r)| Some((1.0 / (d + EPS), r.signature?, r.auto_signature?))).take(k).collect();
+        let changes: Vec<(f64, Signature)> = with.iter().map(|(w, s, a)| (*w, s.minus(a))).collect();
+        let contrast = weighted_mean(changes.iter().map(|(w, c)| (*w, c)))
+            .zip(weighted_mean(with.iter().map(|(w, s, _)| (*w, s))))
+            .zip(self.contrast_pull)
+            .map(|((change, result), pull)| ContrastTarget { change, result, pull });
+        Prediction { delta, nearest, contrast }
     }
 
     /// 95th percentile of the distances between references; beyond it a photo is unlike them all.

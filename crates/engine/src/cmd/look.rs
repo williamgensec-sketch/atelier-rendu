@@ -9,7 +9,7 @@ mod report;
 pub(crate) mod store;
 
 use lightcraft_catalog::{Photo, PhotoId};
-use lightcraft_look::params::MIN_REFS;
+use lightcraft_look::params::{CONTRAST_MIN_GAIN, CONTRAST_PULLS, MIN_REFS};
 use lightcraft_look::profile::{Profile, Reference};
 use lightcraft_look::{extract, style_differences};
 use serde_json::{Value, json};
@@ -56,19 +56,27 @@ pub(crate) fn user_adaptive(user: &lightcraft_develop::DevelopSettings, info: &l
 
 /// Builds a profile from `refs` (each developed by hand) with `master`'s style, and the style
 /// warnings: references whose style differs from the master's. Changes nothing.
-pub(crate) fn build_profile(s: &mut Session, refs: &[PhotoId], master: PhotoId, c: &str) -> Result<(Profile, Vec<Value>)> {
+pub(crate) fn build_profile(s: &mut Session, refs: &[PhotoId], master: PhotoId, c: &str) -> Result<(Profile, Vec<Value>, ContrastFit)> {
     if refs.len() < MIN_REFS {
         return Err(bad(c, format!("needs at least {MIN_REFS} reference photos, got {}", refs.len())));
     }
     if let Some(id) = refs.iter().find(|id| s.catalog.photo(**id).is_none()) {
         return Err(bad(c, format!("no such photo: {}", id.0)));
     }
-    let (mut references, mut offline) = (Vec::new(), Vec::new());
+    let (mut references, mut offline, mut analysed) = (Vec::new(), Vec::new(), Vec::new());
     for &id in refs {
         match analyze::analyze(s, id) {
             Ok(a) => {
                 let user = analyze::normalized(s.develop_of(id).as_deref().cloned().unwrap_or_default(), &a.info);
-                references.push(Reference { id: id.0, fingerprint: a.fingerprint, delta: user_adaptive(&user, &a.info) - a.base_adaptive });
+                let signature = Some(analyze::contrast_of(&a.src, &a.info, &user).signature);
+                references.push(Reference {
+                    id: id.0,
+                    fingerprint: a.fingerprint.clone(),
+                    delta: user_adaptive(&user, &a.info) - a.base_adaptive,
+                    signature,
+                    auto_signature: Some(a.base_contrast.signature),
+                });
+                analysed.push((a, user));
             }
             Err(_) => offline.push(id.0),
         }
@@ -86,7 +94,64 @@ pub(crate) fn build_profile(s: &mut Session, refs: &[PhotoId], master: PhotoId, 
             (!fields.is_empty()).then(|| json!({"id": id.0, "fields": fields}))
         })
         .collect();
-    Ok((Profile::build(master.0, style, references), warnings))
+    let mut profile = Profile::build(master.0, style, references);
+    let fit = calibrate_contrast(&profile, &analysed);
+    profile.contrast_pull = fit.pull;
+    Ok((profile, warnings, fit))
+}
+
+/// What `look.learn` found out about the contrast and depth fit on the references.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ContrastFit {
+    /// The pull kept, `None` when the fit stays off.
+    pub pull: Option<f64>,
+    /// Mean colour difference (CIEDE2000) to the person's edits without the fit and with the pull kept.
+    pub delta_e_without: f64,
+    pub delta_e_with: f64,
+}
+
+/// Tries the contrast fit on the references, each predicted from the others (keeping its own
+/// style, as `look.validate` does), with each of [`CONTRAST_PULLS`]; keeps the pull whose renders
+/// come closest to the person's, and only if it beats no fit by [`CONTRAST_MIN_GAIN`].
+fn calibrate_contrast(profile: &Profile, analysed: &[(analyze::Analysis, lightcraft_develop::DevelopSettings)]) -> ContrastFit {
+    use lightcraft_look::measure::mean_delta_e;
+    use rayon::prelude::*;
+    if profile.references.len() < MIN_REFS || profile.references.len() != analysed.len() {
+        return ContrastFit::default();
+    }
+    // per reference: the error without the fit, then with each pull
+    let errors: Vec<Vec<f64>> = (0..analysed.len())
+        .into_par_iter()
+        .map(|i| {
+            let (a, user) = &analysed[i];
+            let others: Vec<Reference> = profile.references.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, r)| r.clone()).collect();
+            let mut sub = Profile::build(profile.master, profile.style.clone(), others);
+            let theirs = analyze::render_image(&a.src, &a.info, user);
+            let mut predicted = user.clone();
+            sub.contrast_pull = None;
+            lightcraft_look::apply(&mut predicted, &(a.base_adaptive + sub.predict(&a.fingerprint).delta));
+            let mut out = vec![mean_delta_e(&theirs, &analyze::render_image(&a.src, &a.info, &predicted)).unwrap_or(0.0)];
+            for pull in CONTRAST_PULLS {
+                sub.contrast_pull = Some(pull);
+                let mut d = predicted.clone();
+                if let Some(c) = sub.predict(&a.fingerprint).contrast {
+                    analyze::match_contrast(a, &mut d, &c.for_photo(&a.base_contrast.signature));
+                }
+                out.push(mean_delta_e(&theirs, &analyze::render_image(&a.src, &a.info, &d)).unwrap_or(0.0));
+            }
+            out
+        })
+        .collect();
+    let n = errors.len() as f64;
+    let mean = |k: usize| errors.iter().map(|e| e.get(k).copied().unwrap_or(0.0)).sum::<f64>() / n;
+    let without = mean(0);
+    let best = (0..CONTRAST_PULLS.len()).map(|k| (CONTRAST_PULLS[k], mean(k + 1))).min_by(|a, b| a.1.total_cmp(&b.1));
+    match best {
+        Some((pull, with)) if with < without * (1.0 - CONTRAST_MIN_GAIN) => {
+            ContrastFit { pull: Some(pull), delta_e_without: without, delta_e_with: with }
+        }
+        _ => ContrastFit { pull: None, delta_e_without: without, delta_e_with: without },
+    }
 }
 
 fn learn(s: &mut Session, p: &Value) -> Result<Value> {
@@ -101,9 +166,15 @@ fn learn(s: &mut Session, p: &Value) -> Result<Value> {
         Some(v) => v.as_u64().map(PhotoId).filter(|m| refs.contains(m)).ok_or_else(|| bad(C, "`master` must be one of `refs`"))?,
     };
     let dir = store::dir(s, p, C)?;
-    let (profile, warnings) = build_profile(s, &refs, master, C)?;
+    let (profile, warnings, fit) = build_profile(s, &refs, master, C)?;
     store::write_json(&dir.join(store::PROFILE), &profile).map_err(|e| bad(C, e))?;
-    Ok(json!({"profile": profile.id(), "references": profile.references.len(), "master": master.0, "styleWarnings": warnings}))
+    Ok(json!({
+        "profile": profile.id(),
+        "references": profile.references.len(),
+        "master": master.0,
+        "styleWarnings": warnings,
+        "contrastFit": {"on": fit.pull.is_some(), "pull": fit.pull, "deltaEWithout": fit.delta_e_without, "deltaEWith": fit.delta_e_with},
+    }))
 }
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -122,7 +193,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Validate Adaptive Look",
             [],
             None,
-            "{refs: [photo ids], holdout: [photo ids developed by hand, not in refs], store?} → {meanDeltaE, meanExposureGapEv, photos: [{id, deltaE, exposureGapEv, sliders}]} — learns from refs and predicts each holdout photo's adaptive settings (keeping its own style), compares renders with the person's; changes no photo or profile; writes validation-<date>.csv",
+            "{refs: [photo ids], holdout: [photo ids developed by hand, not in refs], store?} → {meanDeltaE, meanDeltaEWithoutContrastFit, meanExposureGapEv, photos: [{id, deltaE, deltaEWithoutContrastFit, exposureGapEv, sliders}]} — learns from refs and predicts each holdout photo's adaptive settings and contrast (keeping its own style), compares renders with the person's; changes no photo or profile; writes validation-<date>.csv",
             always,
             report::validate
         ),
@@ -144,7 +215,7 @@ pub fn specs() -> Vec<CommandSpec> {
         "Learn Adaptive Look from Selection",
         ["Photo", "Adaptive Look"],
         None,
-        "{refs?: [photo ids, at least 3, developed by hand] (default: the selection), master?: one of refs (whose style every photo gets; default the active photo when refs is the selection, else the first), store?: folder (default <library>/adaptive-look)} → {profile, references, master, styleWarnings: [{id, fields}]} — learns how each reference differs from its automatic settings; changes no photo",
+        "{refs?: [photo ids, at least 3, developed by hand] (default: the selection), master?: one of refs (whose style every photo gets; default the active photo when refs is the selection, else the first), store?: folder (default <library>/adaptive-look)} → {profile, references, master, styleWarnings: [{id, fields}], contrastFit: {on, pull, deltaEWithout, deltaEWith}} — learns how each reference differs from its automatic settings, and whether matching their contrast and depth (each reference predicted from the others) comes closer to the person's edits; changes no photo",
         always,
         learn
         ),

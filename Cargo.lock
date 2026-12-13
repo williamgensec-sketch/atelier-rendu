@@ -6006,6 +6006,7 @@ version = "0.22.0"
 dependencies = [
  "chrono",
  "lightcraft-develop",
+ "lightcraft-geom",
  "lightcraft-raster",
  "serde",
  "serde_json",

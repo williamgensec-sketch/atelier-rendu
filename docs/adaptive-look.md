@@ -44,6 +44,33 @@ régulier d'une référence à l'autre, donc mieux transposable.
 
 Les mêmes commandes existent en ligne de commande, ci-dessous.
 
+## Contraste et profondeur
+
+En plus des écarts de curseurs, l'apprentissage relève l'**effet** de tes retouches sur chaque
+référence : la répartition des tons (noirs, ombres, tons moyens, hautes lumières, blancs) et le
+contraste local à deux échelles (détails fins, grands volumes). À l'application, l'app peut ajuster
+photo par photo **Contraste, Noirs, Blancs, Clarté, Correction du voile** et l'**intensité de la
+courbe des tonalités** pour retrouver cet effet, plutôt que de recopier les mêmes valeurs :
+
+- la courbe garde toujours la forme de celle de la photo maître ; seule son intensité varie, de
+  ±15 % au plus (chaque point s'éloigne ou se rapproche de la diagonale dans la même proportion) ;
+- chaque curseur reste à ±30 de la prédiction (±25 pour le voile) ; exposition, ombres et hautes
+  lumières restent celles de la prédiction ;
+- un pas n'est gardé que s'il ne brûle pas plus les hautes lumières ni ne bouche plus les noirs que
+  le réglage automatique (plus une petite marge) ;
+- une photo qui reste loin de l'effet visé va dans l'album « à revoir » (raison : contraste ou
+  profondeur encore loin des références).
+
+**L'ajustement ne s'active que s'il aide.** À l'apprentissage, l'app prédit chaque référence à partir
+des autres, avec et sans ajustement, et compare les rendus à tes vraies retouches. Elle ne l'active
+que s'il rapproche d'au moins 3 %. La réponse de `look.learn` l'indique (`contrastFit.on`, et les
+écarts `deltaEWithout` / `deltaEWith`). `look.validate` donne aussi `meanDeltaEWithoutContrastFit`
+pour comparer. Si tu retouches surtout avec les mêmes mouvements de curseurs d'une photo à l'autre,
+les écarts appris suffisent déjà et l'ajustement reste éteint ; il sert quand tu règles le contraste
+photo par photo pour obtenir la même intensité.
+
+Un profil appris avant cette version n'a pas ces mesures : relance l'apprentissage pour en profiter.
+
 ## Organisation recommandée sur le SSD
 
 ```

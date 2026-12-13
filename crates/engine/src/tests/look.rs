@@ -515,3 +515,51 @@ fn look_commands_are_in_the_photo_menu() {
     }
     assert!(menu("look.validate").is_empty(), "validation stays a command-line tool");
 }
+
+// ---- contrast and depth ----
+
+fn profile_json(dir: &Path) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(dir.join("profile.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn learn_leaves_the_contrast_fit_off_when_it_does_not_bring_references_closer() {
+    // an editor whose look is the same slider moves on every photo: the deltas already carry it
+    let mut s = Session::with_demo();
+    let ids: Vec<u64> = s.visible().iter().take(8).map(|id| id.0).collect();
+    edit_from_auto(&mut s, &ids, |_| 0.4);
+    let dir = store("contrast-off");
+    let r = learn(&mut s, &ids, &dir).unwrap();
+    assert_eq!(r["contrastFit"]["on"], false, "{r}");
+    assert!(profile_json(&dir)["contrast_pull"].is_null());
+}
+
+#[test]
+fn contrast_fit_keeps_the_masters_curve_shape_and_bounded_sliders() {
+    let mut s = Session::with_demo();
+    let ids: Vec<u64> = s.visible().iter().map(|id| id.0).collect();
+    let refs = &ids[..4];
+    for id in refs {
+        for (ctl, v) in [("light.contrast", 60.0), ("effects.clarity", 40.0), ("curve.darks", -25.0), ("curve.lights", 30.0)] {
+            s.execute("develop.set", &json!({"ids": [id], "control": ctl, "value": v})).unwrap();
+        }
+    }
+    let dir = store("contrast-on");
+    learn(&mut s, refs, &dir).unwrap();
+    // turn the fit on whatever learning decided, with the strongest pull
+    let mut p = profile_json(&dir);
+    p["contrast_pull"] = json!(0.6);
+    std::fs::write(dir.join("profile.json"), serde_json::to_string(&p).unwrap()).unwrap();
+    let targets = others(&mut s, refs)[..4].to_vec();
+    let r = s.execute("look.apply", &json!({"ids": targets, "store": dir})).unwrap();
+    assert_eq!(r["processed"], 4, "{r}");
+    let master = s.develop_of(PhotoId(refs[0])).unwrap();
+    for id in &targets {
+        let d = s.develop_of(PhotoId(*id)).unwrap();
+        assert!((d.effects.clarity - master.effects.clarity).abs() <= 30.0 + 1e-9, "clarity {}", d.effects.clarity);
+        assert!(d.curve.darks < 0.0 && d.curve.lights > 0.0, "the S stays an S: {:?}", d.curve);
+        let ratio = d.curve.lights / master.curve.lights;
+        assert!((0.85 - 1e-9..=1.15 + 1e-9).contains(&ratio), "curve bent by {ratio}");
+        assert!((d.curve.darks / master.curve.darks - ratio).abs() < 1e-9, "every region scales alike");
+    }
+}
