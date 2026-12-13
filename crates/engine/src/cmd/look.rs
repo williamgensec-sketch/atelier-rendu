@@ -134,7 +134,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 "Apply Adaptive Look",
                 ["Photo"],
                 None,
-                "{ids?, force?: bool (also develop photos edited by hand, and photos already done), reviewThreshold?: 0–100 (default 60), store?} → {processed, pending: [ids that cannot be read now, tried again next run], skipped: [{id, reason: reference|edited|done}], review: photos flagged `Adaptive Look|Review`} — develops each photo with its own settings towards the learnt look; one history step per 200 photos",
+                "{ids?, force?: bool (also develop photos edited by hand, and photos already done), reviewThreshold?: 0–100 (default 60), chunk?: photos per history step (default 200), store?} → {processed, pending: [ids that cannot be read now, tried again next run], skipped: [{id, reason: reference|edited|done}], review: photos flagged `Adaptive Look|Review`} — develops each photo with its own settings towards the learnt look; one history step per 200 photos",
                 has_selection,
                 apply::run
             )

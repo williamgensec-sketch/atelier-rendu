@@ -164,7 +164,11 @@ pub fn prepare(s: &mut Session, p: &Value) -> Result<(ApplyJob, Prepared)> {
         targets.push(Target { photo: Arc::new((*photo).clone()), before, source, info });
     }
     store::write_json(&dir.join(store::RUN), &runlog).map_err(|e| bad(C, e))?;
-    Ok((ApplyJob { profile, threshold, targets, chunk: CHUNK }, Prepared { library: s.library_generation(), dir, skipped }))
+    let chunk = match p.get("chunk") {
+        None | Some(Value::Null) => CHUNK,
+        Some(v) => v.as_u64().filter(|n| *n > 0).map(|n| n as usize).ok_or_else(|| bad(C, "`chunk` must be a positive number of photos"))?,
+    };
+    Ok((ApplyJob { profile, threshold, targets, chunk }, Prepared { library: s.library_generation(), dir, skipped }))
 }
 
 /// The photo's settings as read with the predicted adaptive settings and the style, then the

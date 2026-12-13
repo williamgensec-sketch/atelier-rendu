@@ -543,6 +543,7 @@ impl LightcraftApp {
             panels::notices::hide_background_pointer(&ctx);
         }
         export_task::poll(self, &ctx);
+        crate::look_task::poll(self, &ctx);
         slideshow_export::poll(self, &ctx);
         panels::activity::show(self, &ctx);
         export_task::poll_photos(self, &ctx);
