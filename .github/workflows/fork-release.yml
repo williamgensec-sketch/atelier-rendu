@@ -1,0 +1,84 @@
+name: Fork release (.dmg)
+
+# Builds the unsigned universal LightCraft .dmg of this fork (with the Adaptive Look) and publishes
+# it as a release of the fork. Runs when a pull request is merged into main (the owner's
+# validation) and by hand. Ad-hoc signed: on first launch macOS asks for System Settings ›
+# Privacy & Security › "Open Anyway". Only on the fork: upstream has its own signed releases.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-release
+  cancel-in-progress: false
+
+jobs:
+  dmg:
+    name: Universal .dmg (unsigned)
+    if: github.repository == 'williamgensec-sketch/atelier-rendu'
+    runs-on: macos-15
+    timeout-minutes: 150
+    permissions:
+      contents: write
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # The pin nightly-macos.yml uses, so the bundle's notices match a shipped build.
+      - name: Check out craft-fonts
+        uses: storytold/craft-common-actions/actions/checkout-craft-fonts@main
+        with:
+          ref: cc9269cd8d8258785dac603fba3122e5d2556795
+      - uses: storytold/craft-common-actions/actions/checkout-craft-i18n@main
+      - id: rust
+        uses: storytold/craft-common-actions/actions/rust-channel@main
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: step-security/dtolnay-rust-toolchain@8dd607977d06adf4ed49b190381e74c17a9dd25f # v1.0.0
+        with:
+          toolchain: ${{ steps.rust.outputs.toolchain }}
+          targets: ${{ steps.rust.outputs.targets }}
+          components: ${{ steps.rust.outputs.components }}
+      - name: Version
+        run: |
+          set -euo pipefail
+          base="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"].split("-")[0])')"
+          echo "LIGHTCRAFT_VERSION=$base-rendu.$GITHUB_RUN_NUMBER" >>"$GITHUB_ENV"
+          echo "TAG=rendu-$GITHUB_RUN_NUMBER" >>"$GITHUB_ENV"
+      - name: Build the .dmg (ad-hoc signed)
+        env:
+          DIST: ${{ runner.temp }}/dist
+          CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
+          CRAFT_FONTS_REQUIRED: "1"
+        run: bash packaging/macos/package.sh --arch universal
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIST: ${{ runner.temp }}/dist
+        run: |
+          set -euo pipefail
+          prev="$(git tag --list 'rendu-*' --sort=-creatordate | head -n1 || true)"
+          {
+            echo "LightCraft with the Adaptive Look, built from \`${GITHUB_SHA:0:12}\`."
+            echo
+            echo "Install: open the .dmg, drag LightCraft to Applications. First launch: System Settings › Privacy & Security › Open Anyway."
+            echo
+            echo "Changes:"
+            if [ -n "$prev" ]; then
+              git log --no-merges --format='- %s' "$prev..HEAD" | head -n 60
+            else
+              git log --no-merges --format='- %s' -n 30
+            fi
+          } >"$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" "$DIST"/lightcraft-*-macos-universal.dmg \
+            --target "$GITHUB_SHA" \
+            --title "Atelier Rendu $GITHUB_RUN_NUMBER ($LIGHTCRAFT_VERSION)" \
+            --notes-file "$RUNNER_TEMP/notes.md"
