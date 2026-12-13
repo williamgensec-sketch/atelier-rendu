@@ -28,7 +28,7 @@ pub mod keywords;
 pub(crate) mod lens_choice;
 pub mod lens_refresh;
 pub mod library;
-mod look;
+pub(crate) mod look;
 #[cfg(test)]
 pub(crate) use look::{is_protected as look_is_protected, user_adaptive as look_user_adaptive};
 pub mod lut_profiles;

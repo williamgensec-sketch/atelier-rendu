@@ -18,7 +18,6 @@ use crate::media::SourceLevel;
 pub(crate) const MEASURE_EDGE: usize = 512;
 
 pub(crate) struct Analysis {
-    pub id: PhotoId,
     pub src: Arc<Rgb32f>,
     pub info: SourceInfo,
     pub base_adaptive: Adaptive,
@@ -53,11 +52,17 @@ pub(crate) fn previews(s: &mut Session, ids: &[PhotoId]) -> Vec<(PhotoId, Result
 
 /// [`analyze`] for several photos, their previews decoded in parallel.
 pub(crate) fn analyze_many(s: &mut Session, ids: &[PhotoId]) -> Vec<(PhotoId, Result<Analysis, String>)> {
-    previews(s, ids).into_iter().map(|(id, r)| (id, r.and_then(|(src, info)| analyze_loaded(s, id, src, info)))).collect()
+    previews(s, ids)
+        .into_iter()
+        .map(|(id, r)| {
+            let photo = s.catalog.photo(id).cloned();
+            (id, r.and_then(|(src, info)| analyze_loaded(photo.as_deref().ok_or("no such photo")?, src, info)))
+        })
+        .collect()
 }
 
-fn analyze_loaded(s: &Session, id: PhotoId, src: Arc<Rgb32f>, info: SourceInfo) -> Result<Analysis, String> {
-    let photo = s.catalog.photo(id).ok_or("no such photo")?.clone();
+/// [`analyze`] of `photo` from its decoded preview; needs no [`Session`].
+pub(crate) fn analyze_loaded(photo: &lightcraft_catalog::Photo, src: Arc<Rgb32f>, info: SourceInfo) -> Result<Analysis, String> {
     let as_shot = normalized(DevelopSettings::default(), &info);
     let mut base = as_shot.clone();
     let (temp, tint) = lightcraft_pipeline::auto::auto_wb(&src, &info);
@@ -87,7 +92,6 @@ fn analyze_loaded(s: &Session, id: PhotoId, src: Arc<Rgb32f>, info: SourceInfo) 
     };
     let auto_mired = mired(temp);
     Ok(Analysis {
-        id,
         fingerprint: Fingerprint { wb_kelvin: Some(!info.relative_wb), ..fingerprint(&exif, &scene, auto_mired) },
         base_adaptive: extract(&base),
         base_render: measure(&src, &info, &base),

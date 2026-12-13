@@ -3,10 +3,10 @@
 //! `lightcraft-look`; these commands load previews, render and write settings. Design:
 //! `docs/superpowers/specs/2026-12-12-rendu-adaptatif-design.md`.
 
-mod analyze;
+pub(crate) mod analyze;
 mod apply;
 mod report;
-mod store;
+pub(crate) mod store;
 
 use lightcraft_catalog::{Photo, PhotoId};
 use lightcraft_look::params::MIN_REFS;

@@ -375,3 +375,103 @@ fn user_white_balance_is_read_as_the_render_sees_it() {
     let a = crate::cmd::look_user_adaptive(&d, &info);
     assert!((a.mired - 1e6 / 5000.0).abs() < 1.0, "read {} mired, the render uses 200", a.mired);
 }
+
+// ---- V2: the apply job ----
+
+fn prepared(s: &mut Session, ids: &[u64], dir: &Path) -> (crate::look_job::ApplyJob, crate::look_job::Prepared) {
+    crate::look_job::prepare(s, &json!({"ids": ids, "store": dir})).unwrap()
+}
+
+/// Runs `job`, applying each chunk at once; `stop_after` chunks with photos, then cancels.
+fn run_job(
+    s: &mut Session,
+    job: crate::look_job::ApplyJob,
+    prep: &crate::look_job::Prepared,
+    stop_after: Option<usize>,
+) -> Vec<crate::look_job::ChunkOutcome> {
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let mut out = Vec::new();
+    job.run(&cancel, &mut |_, _| {}, &mut |c| {
+        let o = crate::look_job::apply_chunk(s, prep, c).unwrap();
+        if o.processed > 0 && stop_after.is_some_and(|n| out.iter().filter(|o: &&crate::look_job::ChunkOutcome| o.processed > 0).count() + 1 >= n) {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        out.push(o);
+    });
+    out
+}
+
+/// Demo photos the Adaptive Look may develop (not references, not pre-edited).
+fn plain_targets(s: &mut Session, refs: &[u64], n: usize) -> Vec<u64> {
+    others(s, refs).into_iter().filter(|id| crate::cmd::look_is_protected(s.catalog.photo(PhotoId(*id)).unwrap()).is_none()).take(n).collect()
+}
+
+#[test]
+fn apply_job_leaves_photos_edited_during_the_run() {
+    let (mut s, refs) = with_refs(3);
+    let dir = store("job-edited");
+    learn(&mut s, &refs, &dir).unwrap();
+    let t = plain_targets(&mut s, &refs, 3);
+    let (job, prep) = prepared(&mut s, &t, &dir);
+    s.execute("develop.set", &json!({"ids": [t[0]], "control": "light.shadows", "value": 40})).unwrap();
+    let out = run_job(&mut s, job, &prep, None);
+    assert_eq!(out.iter().flat_map(|o| o.changed.clone()).collect::<Vec<_>>(), vec![t[0]]);
+    assert_eq!(s.develop_of(PhotoId(t[0])).unwrap().light.shadows, 40.0);
+    let run = run_json(&dir);
+    assert_eq!(run["photos"][t[0].to_string()]["reason"], "changed");
+    for id in &t[1..] {
+        assert_eq!(s.catalog.photo(PhotoId(*id)).unwrap().history.last().unwrap().label, "Adaptive Look");
+    }
+}
+
+#[test]
+fn apply_job_cancelled_keeps_applied_chunks_and_resumes() {
+    let (mut s, refs) = with_refs(3);
+    let dir = store("job-cancel");
+    learn(&mut s, &refs, &dir).unwrap();
+    let t = plain_targets(&mut s, &refs, 6);
+    assert_eq!(t.len(), 6);
+    let (mut job, prep) = prepared(&mut s, &t, &dir);
+    job.chunk = 2;
+    run_job(&mut s, job, &prep, Some(1));
+    let run = run_json(&dir);
+    let done: Vec<u64> = t.iter().copied().filter(|id| status_of(&run, *id) == "done").collect();
+    assert_eq!(done.len(), 2, "one chunk of two, then cancelled");
+    let r = s.execute("look.apply", &json!({"ids": t, "store": dir})).unwrap();
+    assert_eq!(r["processed"], 4);
+    assert_eq!(r["skipped"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn apply_job_chunk_from_another_library_is_refused() {
+    let (mut s, refs) = with_refs(3);
+    let dir = store("job-library");
+    learn(&mut s, &refs, &dir).unwrap();
+    let t = plain_targets(&mut s, &refs, 2);
+    let (job, prep) = prepared(&mut s, &t, &dir);
+    let mut other = Session::with_demo(); // each session is a library generation of its own
+    assert_ne!(other.library_generation(), s.library_generation(), "the test needs two libraries");
+    let before = other.commits();
+    let mut errors = 0;
+    job.run(&std::sync::atomic::AtomicBool::new(false), &mut |_, _| {}, &mut |c| {
+        if crate::look_job::apply_chunk(&mut other, &prep, c).is_err() {
+            errors += 1;
+        }
+    });
+    assert!(errors > 0);
+    assert_eq!(other.commits(), before);
+}
+
+#[test]
+fn apply_job_unreadable_source_is_pending() {
+    let dir = store("job-offline");
+    let (mut s, jpg_id, jpg) = session_with_jpeg(&dir);
+    crate::demo::load(&mut s);
+    let refs: Vec<u64> = s.visible().iter().map(|id| id.0).filter(|id| *id != jpg_id).take(3).collect();
+    learn(&mut s, &refs, &dir).unwrap();
+    let (job, prep) = prepared(&mut s, &[jpg_id], &dir);
+    std::fs::rename(&jpg, jpg.with_extension("away")).unwrap(); // unplugged after the run started
+    let out = run_job(&mut s, job, &prep, None);
+    assert_eq!(out.iter().flat_map(|o| o.pending.clone()).collect::<Vec<_>>(), vec![jpg_id]);
+    assert_eq!(status_of(&run_json(&dir), jpg_id), "pending");
+}
