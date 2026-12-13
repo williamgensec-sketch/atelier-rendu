@@ -16,13 +16,14 @@ use lightcraft_look::params::{CHUNK, CLIP_MARGIN, CLIP_MAX_ITERS, CLIP_STEP_EV, 
 use lightcraft_look::profile::{Prediction, Profile};
 use lightcraft_look::score::{ScoreInput, is_review_keyword, review_keywords_at, score};
 use lightcraft_look::sequence::{SeqItem, harmonize, sequences};
+use lightcraft_look::tones;
 use lightcraft_look::{apply as apply_adaptive, copy_style};
 use lightcraft_pipeline::SourceInfo;
 use rayon::prelude::*;
 use serde_json::{Value, json};
 
 use crate::cmd::bad;
-use crate::cmd::look::analyze::{Analysis, BATCH, analyze_loaded, measure, normalized};
+use crate::cmd::look::analyze::{Analysis, BATCH, analyze_loaded, contrast_of, match_contrast, measure, normalized};
 use crate::cmd::look::store::{self, Entry, Run};
 use crate::cmd::look::{LABEL, is_done, is_protected};
 use crate::media::{SourceLevel, SourceRef};
@@ -60,6 +61,8 @@ struct Work {
     as_shot_mired: f64,
     d: DevelopSettings,
     stats: RenderStats,
+    /// The contrast target and the render's contrast measures, when the profile has a target.
+    contrast: Option<(tones::Signature, tones::Measure)>,
     pred: Prediction,
 }
 
@@ -177,12 +180,26 @@ pub fn prepare(s: &mut Session, p: &Value) -> Result<(ApplyJob, Prepared)> {
 }
 
 /// The photo's settings as read with the predicted adaptive settings and the style, then the
-/// highlight check: while the render clips more than the automatic settings did, darken a little.
-fn develop(profile: &Profile, before: &DevelopSettings, a: &Analysis, pred: &Prediction) -> (DevelopSettings, RenderStats) {
+/// contrast and depth of the closest references ([`match_contrast`]), then the highlight check:
+/// while the render clips more than the automatic settings did, darken a little.
+fn develop(
+    profile: &Profile,
+    before: &DevelopSettings,
+    a: &Analysis,
+    pred: &Prediction,
+) -> (DevelopSettings, RenderStats, Option<(tones::Signature, tones::Measure)>) {
     let mut d = normalized(before.clone(), &a.info);
     apply_adaptive(&mut d, &(a.base_adaptive + pred.delta));
     copy_style(&mut d, &profile.style);
-    let mut stats = measure(&a.src, &a.info, &d);
+    let (mut stats, mut contrast) = match &pred.contrast {
+        Some(c) => {
+            let target = c.for_photo(&a.base_contrast.signature);
+            let (st, m) = match_contrast(a, &mut d, &target);
+            (st, Some((target, m)))
+        }
+        None => (measure(&a.src, &a.info, &d), None),
+    };
+    let mut darkened = false;
     for _ in 0..CLIP_MAX_ITERS {
         if stats.clipped <= a.base_render.clipped + CLIP_MARGIN {
             break;
@@ -191,8 +208,12 @@ fn develop(profile: &Profile, before: &DevelopSettings, a: &Analysis, pred: &Pre
         controls::set(&mut d, "light.exposure", e);
         controls::set(&mut d, "light.highlights", h);
         stats = measure(&a.src, &a.info, &d);
+        darkened = true;
     }
-    (d, stats)
+    if let Some((_, m)) = contrast.as_mut().filter(|_| darkened) {
+        *m = contrast_of(&a.src, &a.info, &d);
+    }
+    (d, stats, contrast)
 }
 
 fn load(t: &Target) -> std::result::Result<(Arc<lightcraft_raster::Rgb32f>, SourceInfo), String> {
@@ -240,9 +261,9 @@ impl ApplyJob {
                     Err(e) => pending.push((t.photo.id, e)),
                     Ok(a) => {
                         let pred = profile.predict(&a.fingerprint);
-                        let (d, stats) = develop(&profile, &t.before, &a, &pred);
+                        let (d, stats, contrast) = develop(&profile, &t.before, &a, &pred);
                         let Analysis { fingerprint, auto_mired, as_shot_mired, .. } = a;
-                        work.push(Work { target: t, fingerprint, auto_mired, as_shot_mired, d, stats, pred });
+                        work.push(Work { target: t, fingerprint, auto_mired, as_shot_mired, d, stats, contrast, pred });
                     }
                 }
                 done += 1;
@@ -300,6 +321,7 @@ impl ApplyJob {
                         nearest: w.pred.nearest,
                         far_threshold: far,
                         missing_exif: w.fingerprint.missing_exif,
+                        contrast_gap: w.contrast.as_ref().map(|(t, m)| tones::gap(&m.signature, t)),
                     });
                     ChunkPhoto {
                         id,
@@ -330,6 +352,9 @@ fn harmonize_part(part: &mut [Work], corrections: &HashMap<u64, f64>) {
         controls::set(&mut w.d, "light.exposure", e);
         if let Ok((src, info)) = load(&w.target) {
             w.stats = measure(&src, &info, &w.d);
+            if let Some((_, m)) = &mut w.contrast {
+                *m = contrast_of(&src, &info, &w.d);
+            }
         }
     });
 }

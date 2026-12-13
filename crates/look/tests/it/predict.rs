@@ -27,7 +27,7 @@ fn profile() -> Profile {
             .into_iter()
             .enumerate()
     {
-        refs.push(Reference { id: i as u64 + 1, fingerprint: fp(ev, iso, hour), delta: delta(d) });
+        refs.push(Reference { id: i as u64 + 1, fingerprint: fp(ev, iso, hour), delta: delta(d), signature: None, auto_signature: None });
     }
     Profile::build(1, DevelopSettings::default(), refs)
 }
@@ -87,10 +87,10 @@ fn with_scale(mut f: Fingerprint, kelvin: bool) -> Fingerprint {
 fn mixed_profile() -> Profile {
     let wb = |exposure, mired| Adaptive { exposure, mired, ..Default::default() };
     let refs = vec![
-        Reference { id: 1, fingerprint: with_scale(fp(0.0, 100, 12), true), delta: wb(0.3, 20.0) },
-        Reference { id: 2, fingerprint: with_scale(fp(0.3, 200, 13), true), delta: wb(0.3, 20.0) },
-        Reference { id: 3, fingerprint: with_scale(fp(-0.3, 100, 11), true), delta: wb(0.3, 20.0) },
-        Reference { id: 4, fingerprint: with_scale(fp(1.0, 100, 12), false), delta: wb(0.3, 0.0) },
+        Reference { id: 1, fingerprint: with_scale(fp(0.0, 100, 12), true), delta: wb(0.3, 20.0), signature: None, auto_signature: None },
+        Reference { id: 2, fingerprint: with_scale(fp(0.3, 200, 13), true), delta: wb(0.3, 20.0), signature: None, auto_signature: None },
+        Reference { id: 3, fingerprint: with_scale(fp(-0.3, 100, 11), true), delta: wb(0.3, 20.0), signature: None, auto_signature: None },
+        Reference { id: 4, fingerprint: with_scale(fp(1.0, 100, 12), false), delta: wb(0.3, 0.0), signature: None, auto_signature: None },
     ];
     Profile::build(1, DevelopSettings::default(), refs)
 }

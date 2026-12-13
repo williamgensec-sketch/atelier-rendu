@@ -1,6 +1,6 @@
 //! The style: what every photo of the look shares, copied from the master reference.
 
-use lightcraft_develop::DevelopSettings;
+use lightcraft_develop::{DevelopSettings, ToneCurve};
 
 /// Copies the master's style onto `target`: profile, treatment, curves, colour mixer, point colours,
 /// B&W mix, grading, effects, vignette, grain (keeping the target's own grain seed), detail,
@@ -47,4 +47,21 @@ pub fn style_differences(a: &DevelopSettings, b: &DevelopSettings) -> Vec<&'stat
     .into_iter()
     .filter_map(|(name, differs)| differs.then_some(name))
     .collect()
+}
+
+/// The same curve, its bend scaled by `amount` (1 = as is, 1.15 = 15 % more marked, 0.85 = 15 %
+/// gentler): each point moves towards or away from the diagonal in the same proportion and the
+/// parametric regions scale alike, so the shape and the order of the points stay. Points stay in 0–1.
+pub fn scale_curve(curve: &ToneCurve, amount: f64) -> ToneCurve {
+    let mut c = curve.clone();
+    for pts in [&mut c.master, &mut c.red, &mut c.green, &mut c.blue] {
+        for p in pts.iter_mut() {
+            p.y = (p.x + amount * (p.y - p.x)).clamp(0.0, 1.0);
+        }
+    }
+    c.highlights = (c.highlights * amount).clamp(-100.0, 100.0);
+    c.lights = (c.lights * amount).clamp(-100.0, 100.0);
+    c.darks = (c.darks * amount).clamp(-100.0, 100.0);
+    c.shadows = (c.shadows * amount).clamp(-100.0, 100.0);
+    c
 }
