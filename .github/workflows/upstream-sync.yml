@@ -1,0 +1,127 @@
+name: Upstream sync (weekly)
+
+# Proposes LightCraft's latest main to this fork as a pull request, after checking that it merges
+# and that the Adaptive Look still builds and passes its tests. Merges nothing and pushes nothing:
+# the pull request's head is upstream's own main, and the owner decides. A conflict opens an issue
+# instead. Only on the fork.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'williamgensec-sketch/atelier-rendu'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    env:
+      CARGO_TERM_COLOR: always
+      # every gh call targets this fork, never the `upstream` remote gh would otherwise prefer
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Fetch upstream
+        run: |
+          set -euo pipefail
+          git remote add upstream https://github.com/storytold/lightcraft.git
+          git fetch --no-tags upstream main
+          behind="$(git rev-list --count HEAD..upstream/main)"
+          echo "BEHIND=$behind" >>"$GITHUB_ENV"
+          echo "UPSTREAM_SHA=$(git rev-parse upstream/main)" >>"$GITHUB_ENV"
+          echo "LightCraft has $behind new commit(s) for this fork."
+      - name: Merge (check only)
+        id: merge
+        if: env.BEHIND != '0'
+        run: |
+          set -euo pipefail
+          git config user.name "upstream-sync"
+          git config user.email "upstream-sync@users.noreply.github.com"
+          if git merge --no-commit --no-ff upstream/main; then
+            echo "clean=true" >>"$GITHUB_OUTPUT"
+          else
+            git diff --name-only --diff-filter=U >"$RUNNER_TEMP/conflicts.txt"
+            echo "clean=false" >>"$GITHUB_OUTPUT"
+          fi
+      - name: Report a conflict
+        if: steps.merge.outputs.clean == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          {
+            echo "LightCraft's main no longer merges into this fork on its own. Files in conflict:"
+            echo
+            while read -r f; do printf -- '- %s\n' "$f"; done <"$RUNNER_TEMP/conflicts.txt"
+            echo
+            echo "Nothing was changed. Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          } >"$RUNNER_TEMP/issue.md"
+          if [ -z "$(gh issue list --state open --search 'in:title "Upstream sync: merge conflict"' --json number --jq '.[0].number')" ]; then
+            gh issue create --title "Upstream sync: merge conflict ($(date -u +%F))" --body-file "$RUNNER_TEMP/issue.md"
+          fi
+          exit 1
+      - id: rust
+        if: steps.merge.outputs.clean == 'true'
+        uses: storytold/craft-common-actions/actions/rust-channel@main
+      - if: steps.merge.outputs.clean == 'true'
+        uses: step-security/dtolnay-rust-toolchain@8dd607977d06adf4ed49b190381e74c17a9dd25f # v1.0.0
+        with:
+          toolchain: ${{ steps.rust.outputs.toolchain }}
+          components: ${{ steps.rust.outputs.components }}
+      - name: Adaptive Look tests on the merged tree
+        id: tests
+        if: steps.merge.outputs.clean == 'true'
+        run: |
+          set -uo pipefail
+          if [ ! -d crates/look ]; then
+            echo "The Adaptive Look is not on this fork's main yet: nothing of ours to test." | tee "$RUNNER_TEMP/tests.txt"
+            echo "status=0" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          {
+            cargo test --locked -p lightcraft-look 2>&1 | tail -n 5
+            look=${PIPESTATUS[0]}
+            cargo test --locked -p lightcraft-engine --lib tests::look 2>&1 | tail -n 5
+            engine=${PIPESTATUS[0]}
+            echo "status=$(( look || engine ))" >>"$GITHUB_OUTPUT"
+          } | tee "$RUNNER_TEMP/tests.txt"
+      - name: Open or update the pull request
+        if: steps.merge.outputs.clean == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$(grep -c '' "$RUNNER_TEMP/tests.txt" || true)" = "0" ]; then echo "(no test output)" >"$RUNNER_TEMP/tests.txt"; fi
+          result="passed"
+          [ "${{ steps.tests.outputs.status }}" = "0" ] || result="FAILED — do not merge before it is fixed"
+          {
+            echo "LightCraft's latest main ($BEHIND new commit(s)), proposed for this fork."
+            echo
+            echo "Tested at upstream \`$UPSTREAM_SHA\`: merges cleanly, Adaptive Look tests on the merged tree **$result**."
+            echo "This pull request follows LightCraft's live main: if it shows newer commits than that, wait for next Monday's check (or run the workflow by hand) before merging."
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/tests.txt"
+            echo '```'
+            echo
+            echo "Merging this, then the release workflow, builds a new .dmg. Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          } >"$RUNNER_TEMP/body.md"
+          open="$(gh pr list --head main --base main --state open --json number,headRepositoryOwner --jq '.[] | select(.headRepositoryOwner.login == "storytold") | .number' | head -n1)"
+          if [ -n "$open" ]; then
+            gh pr comment "$open" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr create --head storytold:main --base main --title "Sync with LightCraft ($(date -u +%F))" --body-file "$RUNNER_TEMP/body.md"
+          fi
